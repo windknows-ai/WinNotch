@@ -5,18 +5,26 @@ param([string]$Action = "")
 
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$framework = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
+$csc = Join-Path $framework "csc.exe"
+# WinRT (Bluetooth): Windows' own metadata, plus the .NET facades that project it.
+$winmd = Join-Path $env:WINDIR "System32\WinMetadata"
 
 if ($Action -eq "run") {
     Get-Process WinNotch -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 300
 }
 
+$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Startup.cs", "SettingsWindow.cs" |
+    ForEach-Object { Join-Path $here $_ }
+
 # x64: the ETW frame counter lays out native structs for 64-bit.
 & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 `
     /out:"$here\WinNotch.exe" `
-    /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
-    "$here\Notch.cs" "$here\Sensors.cs" "$here\Detail.cs" "$here\Activities.cs" "$here\Startup.cs" "$here\SettingsWindow.cs"
+    /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll `
+    /r:"$framework\System.Runtime.dll" /r:"$framework\System.Runtime.InteropServices.WindowsRuntime.dll" `
+    /r:"$winmd\Windows.Foundation.winmd" /r:"$winmd\Windows.Devices.winmd" `
+    $sources
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 Write-Host "Built $here\WinNotch.exe"
 

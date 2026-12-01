@@ -119,6 +119,12 @@ namespace WinNotch
                 if (Shows(Group.Cpu)) needed |= Item.CpuTemp | Item.CpuClock | Item.CpuPower;
                 if (Shows(Group.Gpu)) needed |= Item.Gpu | Item.GpuTemp | Item.GpuClock | Item.GpuPower;
             }
+            // Temperature alerts watch the CPU always, and the GPU in the background only when
+            // asked to (reading it keeps a laptop's GPU awake).
+            bool alerts = (live & LiveKind.Alerts) != 0;
+            if (alerts) needed |= Item.CpuTemp;
+            if (alerts && gpuBackground) needed |= Item.GpuTemp;
+            sensors.GpuAlways = alerts && gpuBackground;
             sensors.Needed = (int)needed;
         }
 

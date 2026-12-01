@@ -45,8 +45,9 @@ namespace WinNotch
         public static bool Demo;
         /// --detail: open the detail view a few seconds after launch and keep it open (testing).
         public static bool ForceDetail;
-        /// --activity-test: show a sample live activity a few seconds after launch.
-        public static bool ActivityTest;
+        /// --activity-test [name]: show a sample live activity a few seconds after launch
+        /// (volume, muted, brightness, charging, unplugged, bluetooth, caps, mic, hot, battery).
+        public static string ActivityTest;
         /// --settings [content]: open the settings window at launch, on that page.
         public static string OpenSettingsPage;
         /// --snapshot file.png: once the notch has settled, save just it (transparent
@@ -70,7 +71,8 @@ namespace WinNotch
             Debug = Array.IndexOf(args, "--debug") >= 0;
             Demo = Array.IndexOf(args, "--demo") >= 0;
             ForceDetail = Array.IndexOf(args, "--detail") >= 0;
-            ActivityTest = Array.IndexOf(args, "--activity-test") >= 0;
+            int test = Array.IndexOf(args, "--activity-test");
+            if (test >= 0) ActivityTest = test + 1 < args.Length && !args[test + 1].StartsWith("--") ? args[test + 1] : "message";
             int settings = Array.IndexOf(args, "--settings");
             if (settings >= 0) OpenSettingsPage = settings + 1 < args.Length && !args[settings + 1].StartsWith("--") ? args[settings + 1] : "general";
             int snapshot = Array.IndexOf(args, "--snapshot");
@@ -281,13 +283,14 @@ namespace WinNotch
             if (savedShow != null && Enum.TryParse(savedShow, out savedItems)) shown = savedItems;
             order = ParseOrder(Settings.Get("order"));
             shortcut = Shortcut.Parse(Settings.Get("shortcut"));
+            LoadLiveSettings();
             MeterStyle savedStyle;
             if (Enum.TryParse(Settings.Get("meter"), out savedStyle)) meterStyle = savedStyle;
             SampleMetrics(); // battery presence affects the width
             displayName = Settings.Get("display");
             ComputeGeometry();
 
-            sensors.Needed = (int)shown;
+            UpdateSensorNeeds();
             sensors.Start();
             if ((shown & FrameItems) != 0) frames.Start();
 
@@ -301,8 +304,13 @@ namespace WinNotch
                 // Frames keep being recorded; the rate is only worked out while it can be seen.
                 if (frames.Running && target > 0.5) frames.Read(AppProcesses(), out fps, out fpsLow);
                 RecordHistory();
-                if (Program.SnapshotPath != null && !animating
-                    && Now > (Program.ForceDetail ? 9 : Program.ActivityTest ? 4.5 : 3.5))
+                CheckCharger();
+                CheckAlerts();
+                // Settled: nothing animating, or only an alert's pulse with the shape at rest.
+                bool settledForSnapshot = !animating
+                    || (activityMix >= 1 && Math.Abs(p - target) < 0.001 && Math.Abs(notchW - notchWTarget) < 0.1f);
+                if (Program.SnapshotPath != null && settledForSnapshot
+                    && Now > (Program.ForceDetail ? 9 : Program.ActivityTest != null ? 4.5 : 3.5))
                     SaveSnapshot(Program.SnapshotPath);
                 if (p > 0.5 && !animating) Render();
             };
@@ -356,6 +364,7 @@ namespace WinNotch
 
             InstallHooks();
             RegisterShortcut();
+            StartLive();
             pollTimer.Start();
             metricsTimer.Start();
             if (Program.Demo) StartDemo();
@@ -371,6 +380,7 @@ namespace WinNotch
                 if (hook != IntPtr.Zero) Native.UnhookWinEvent(hook);
             frames.Stop(); // ETW sessions outlive their process unless stopped
             UnregisterShortcut();
+            StopLive();
             DestroySurface();
             DeleteFonts();
             Native.DeleteDC(measureDc);
@@ -424,6 +434,7 @@ namespace WinNotch
                 fontValue = MakeFont(12.5f, 600);
                 fontTime = MakeFont(15f, 600);
                 fontDate = MakeFont(12f, 400);
+                iconFont = MakeIconFont(16f);
             }
 
             maxNotchW = screen.Width / scale - 40;
@@ -533,11 +544,32 @@ namespace WinNotch
             return Native.CreateFont(-px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5 /* CLEARTYPE_QUALITY */, 0, "Segoe UI");
         }
 
+        /// Windows' icon font: Segoe Fluent Icons (Windows 11), else Segoe MDL2 Assets (10).
+        IntPtr MakeIconFont(float size)
+        {
+            int px = (int)Math.Round(size * scale);
+            string face = IconFace();
+            return Native.CreateFont(-px, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face);
+        }
+
+        static string iconFace;
+        static string IconFace()
+        {
+            if (iconFace == null)
+            {
+                iconFace = "Segoe MDL2 Assets";
+                using (var installed = new System.Drawing.Text.InstalledFontCollection())
+                    foreach (var family in installed.Families)
+                        if (family.Name == "Segoe Fluent Icons") iconFace = family.Name;
+            }
+            return iconFace;
+        }
+
         void DeleteFonts()
         {
-            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate })
+            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont })
                 if (font != IntPtr.Zero) Native.DeleteObject(font);
-            fontLabel = fontValue = fontTime = fontDate = IntPtr.Zero;
+            fontLabel = fontValue = fontTime = fontDate = iconFont = IntPtr.Zero;
         }
 
         IntPtr CreateDib(out IntPtr bits)
@@ -705,11 +737,12 @@ namespace WinNotch
                 if (now > 4 && target > 0.5 && dTarget < 0.5) SetDetail(true);
             }
             else if (dTarget > 0.5 && !pinned && (!hovering || target < 0.5)) SetDetail(false);
-            if (Program.ActivityTest && now > 3 && !activityTestShown)
+            if (Program.ActivityTest != null && now > 3 && !activityTestShown)
             {
                 activityTestShown = true;
-                ShowMessage("test", "Live activities", "work", 3);
+                ShowTestActivity(Program.ActivityTest);
             }
+            CheckCapsLock();
             TickActivities(now);
 
             // Near the top edge, check the pointer every 15 ms; elsewhere every 60 ms is plenty.
@@ -1065,7 +1098,7 @@ namespace WinNotch
                 float shadow = Clamp01((q - 0.4f) / 0.6f) * (covered ? 0.6f : 1f);
                 if (shadow > 0) DrawShadow(g, path, shadow);
 
-                g.FillPath(Brushes.Black, path);
+                using (var fill = new SolidBrush(NotchBackground())) g.FillPath(fill, path);
 
                 float content = Clamp01((q - 0.62f) / 0.38f);
                 if (content > 0)
@@ -1306,7 +1339,7 @@ namespace WinNotch
             int bottom = (int)Math.Floor(Math.Min(h, NotchH * s)); // the header row
             if (right - left < 4 || bottom < 4) return;
 
-            cg.Clear(Color.Black);
+            cg.Clear(NotchBackground());
             UpdateLayout();
             int center = (int)Math.Round(canvasW / 2f);
 
@@ -2124,6 +2157,7 @@ namespace WinNotch
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+        [DllImport("user32.dll")] public static extern short GetKeyState(int key);
 
 /// PROCESSENTRY32W (568 bytes on x64) without its 260-character name, which isn't needed:
         /// leaving it out keeps the struct blittable, so a snapshot of every process copies

@@ -31,6 +31,8 @@ namespace WinNotch
         /// Items currently shown (Item flags) and whether the notch is open.
         public volatile int Needed;
         public volatile bool Open;
+        /// Read the GPU even while the notch is closed (background temperature alerts).
+        public volatile bool GpuAlways;
 
         readonly AutoResetEvent wake = new AutoResetEvent(false);
         Thread thread;
@@ -66,7 +68,7 @@ namespace WinNotch
                 try
                 {
                     if ((needed & CpuItems) != 0) SampleCpu(needed);
-                    if ((needed & GpuItems) != 0 && Open) SampleGpu(needed);
+                    if ((needed & GpuItems) != 0 && (Open || GpuAlways)) SampleGpu(needed);
                 }
                 catch (Exception e) { Program.Log("sensors: " + e.Message); }
                 wake.WaitOne(1000);

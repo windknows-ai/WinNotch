@@ -9,6 +9,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 
 namespace WinNotch
 {
@@ -24,6 +25,11 @@ namespace WinNotch
         public float Width = 240;
         /// Draws it into the content buffer: (left, right, bottom, alpha), in pixels.
         public Action<int, int, int, float> Draw;
+        /// Its clock runs even while it can't be seen (pointer on the notch, menu open), so a
+        /// volume change from a while ago never pops up late.
+        public bool Realtime;
+        /// Alerts: the notch's background pulses toward this color while it's shown.
+        public Color Tint = Color.Empty;
 
         internal double Shown; // seconds on screen so far
     }
@@ -50,6 +56,7 @@ namespace WinNotch
         {
             activities.RemoveAll(a => a.Key == next.Key);
             next.Shown = 0;
+            if (Program.ActivityTest != null) next.Duration *= 3; // long enough to look at
             activities.Add(next);
             RefreshActivity();
             StartAnimation(); // its content may have changed even if it's the same one
@@ -81,6 +88,8 @@ namespace WinNotch
             lastActivityTick = now;
             bool visible = ActivityVisible;
             if (visible && p > 0.9) activity.Shown += dt;
+            foreach (var a in activities)
+                if (a.Realtime && !(visible && a == activity && p > 0.9)) a.Shown += dt;
             if (activities.RemoveAll(a => a.Duration > 0 && a.Shown >= a.Duration) > 0) RefreshActivity();
 
             visible = ActivityVisible;
@@ -99,7 +108,19 @@ namespace WinNotch
             activityMix += (goal - activityMix) * (float)(1 - Math.Exp(-dt / 0.06));
             if (Math.Abs(goal - activityMix) < 0.01f) activityMix = goal;
             if (activityMix == 0 && activity == null) fadingActivity = null;
-            return activityMix == goal;
+            // A tinted activity pulses, so frames keep coming while it's on screen.
+            bool pulsing = goal == 1 && activity.Tint != Color.Empty;
+            return activityMix == goal && !pulsing;
+        }
+
+        /// The notch's fill: black, or pulsing toward an alert's tint while one is shown.
+        Color NotchBackground()
+        {
+            var shown = activity ?? fadingActivity;
+            if (shown == null || shown.Tint == Color.Empty || activityMix <= 0) return Color.Black;
+            double pulse = 0.55 + 0.45 * Math.Sin(Now * 2 * Math.PI / 1.4);
+            float k = (float)(0.42 * pulse) * activityMix;
+            return Color.FromArgb((int)(shown.Tint.R * k), (int)(shown.Tint.G * k), (int)(shown.Tint.B * k));
         }
 
         void DrawActivity(int left, int right, int bottom, float alpha)

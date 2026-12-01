@@ -20,14 +20,17 @@ Rest the pointer on it for a moment and it drops open into live charts:
 - **Arrange by dragging:** long-press a group in the open notch and drag it where you want it.
   The clock stays in the middle.
 - **Bars or rings** for usage meters.
-- **Live activities:** the notch can show a short message on its own (the groundwork for
-  volume, charging and other popups).
+- **Live activities:** the notch pops up on its own for a moment when the volume or
+  brightness changes, the charger is plugged in or out, a Bluetooth device connects, Caps Lock
+  or the microphone mute is switched, and when the CPU or GPU runs hot or the battery runs low.
 - **Global shortcut** (Ctrl+Alt+N by default) to open it and keep it open.
 - **Launch at login**, a **settings window**, and support for **any display** you pick.
 - **Light:** about 0.5% of one CPU core and ~30 MB while idle; animations run at your display's
   refresh rate.
 
 ![Ring meters](docs/notch-rings.png)
+
+![Live activities: volume, charging, Bluetooth, Caps Lock, microphone, temperature alert](docs/activities.png)
 
 ## Requirements
 
@@ -88,6 +91,22 @@ greyed out with the reason.
 | Network | Download and upload speed | Wi-Fi and Ethernet adapters |
 | | Clock, date, battery | |
 
+**Live activities** (Settings → Activities, each can be turned off):
+
+| Activity | Shows | Read from |
+| --- | --- | --- |
+| Volume | Level bar, or Muted | Core Audio volume notifications of the default output |
+| Brightness | Level bar | The display driver's brightness event (the laptop's own screen only) |
+| Charger | Charging, or On battery with the time left | Windows power status |
+| Bluetooth | Device name, and its battery when Windows knows it | A WinRT device watcher over paired devices |
+| Caps Lock | On or off | Keyboard state |
+| Microphone | Muted or on | Core Audio mute notifications of the default input |
+| Alerts | The notch pulses red (amber for battery) | CPU temperature (default 95°C), GPU temperature (87°C), battery (20%) |
+
+Volume, brightness, Caps Lock and the microphone show right away or not at all; the others wait
+their turn if something else is on screen. A temperature alert doesn't repeat within 10 minutes.
+Windows' own volume popup still appears: Windows offers no way to turn it off.
+
 Notes:
 - CPU temperature is the hottest ACPI thermal zone, which follows the CPU on laptops.
 - 1% low is the average rate of the slowest 1% of frames over the last 10 seconds.
@@ -106,7 +125,10 @@ and the only file it writes is `%APPDATA%\WinNotch\settings.ini` (your choices).
 | --- | --- |
 | `Notch.cs` | Program entry, the notch window: shape, animation, layout, header, dragging, menu |
 | `Detail.cs` | The detail view: history, cards and charts |
-| `Activities.cs` | Live activities: short-lived content the notch shows on its own |
+| `Activities.cs` | The live-activity framework: queue, priorities, crossfade, tint |
+| `LiveActivities.cs` | The activities themselves (volume, charger, Bluetooth, alerts...) and their drawing |
+| `Audio.cs` | Core Audio: output volume and mute, input mute, default-device changes |
+| `Watchers.cs` | Brightness (WMI) and Bluetooth (WinRT device watcher) |
 | `Sensors.cs` | CPU and GPU sensors, and the ETW frame counter |
 | `Startup.cs` | Launch at login and the global shortcut |
 | `SettingsWindow.cs` | The settings window |
@@ -118,10 +140,10 @@ and the only file it writes is `%APPDATA%\WinNotch\settings.ini` (your choices).
 | Option | Does |
 | --- | --- |
 | `--bump`, `--auto`, `--notch` | Use that mode for this run, without saving it |
-| `--settings [general\|content]` | Open the settings window at launch |
+| `--settings [general\|content\|activities]` | Open the settings window at launch |
 | `--autostart on\|off` | Turn launch at login on or off, then exit |
 | `--detail` | Open the detail view after a few seconds and keep it open |
-| `--activity-test` | Show a sample live activity |
+| `--activity-test [name]` | Show a sample live activity: `volume`, `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `hot`, `battery` |
 | `--snapshot file.png` | Save just the notch (transparent background) once it settles, then exit |
 | `--demo` | Flip between bump and notch a few times |
 | `--debug` | Write `WinNotch.log` next to the exe |

@@ -48,16 +48,18 @@ namespace WinNotch
             BackColor = Back;
             ForeColor = Color.White;
             Font = new Font("Segoe UI", 9.75f);
-            ClientSize = new Size(S(640), S(500));
+            ClientSize = new Size(S(640), S(560));
             KeyPreview = true;
 
             var sidebar = new Panel { Dock = DockStyle.Left, Width = S(160), BackColor = Side };
             Controls.Add(sidebar);
             AddTab(sidebar, "general", "General", 0);
             AddTab(sidebar, "content", "Content", 1);
+            AddTab(sidebar, "activities", "Activities", 2);
 
             BuildGeneral(AddPage("general"));
             BuildContent(AddPage("content"));
+            BuildActivities(AddPage("activities"));
             ShowPage("general");
             Reload();
         }
@@ -307,6 +309,84 @@ namespace WinNotch
             return y + S(12);
         }
 
+// MARK: Activities
+
+        readonly List<KeyValuePair<LiveKind, CheckBox>> liveBoxes = new List<KeyValuePair<LiveKind, CheckBox>>();
+        NumericUpDown cpuLimit, gpuLimit, batteryLimit;
+        CheckBox gpuBackgroundBox;
+
+        void BuildActivities(Panel page)
+        {
+            int y = Heading(page, "Activities", S(22));
+            var intro = Label(page, "Things the notch shows on its own for a moment.", S(24), y);
+            intro.ForeColor = Muted;
+            y += intro.Height + S(14);
+
+            var kinds = new[] { LiveKind.Volume, LiveKind.Brightness, LiveKind.Charging, LiveKind.Bluetooth, LiveKind.CapsLock, LiveKind.Microphone };
+            var labels = new[] { "Volume", "Brightness (the laptop's own screen)", "Charger plugged in or out", "Bluetooth devices connecting", "Caps Lock", "Microphone muted or unmuted" };
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                var kind = kinds[i];
+                var box = Check(page, labels[i], S(24), y);
+                box.CheckedChanged += delegate { if (!loading) notch.SetLive(kind, box.Checked); };
+                liveBoxes.Add(new KeyValuePair<LiveKind, CheckBox>(kind, box));
+                y += S(27);
+                if (kind == LiveKind.Volume)
+                {
+                    var note = Label(page, "Windows shows its own volume popup too; it can't be turned off.", S(44), y - S(4));
+                    note.ForeColor = Muted;
+                    y += note.Height + S(2);
+                }
+            }
+            y += S(14);
+
+            var alerts = Check(page, "Alerts", S(24), y);
+            alerts.Font = new Font("Segoe UI Semibold", 9.75f);
+            alerts.CheckedChanged += delegate { if (!loading) notch.SetLive(LiveKind.Alerts, alerts.Checked); UpdateAlertFields(); };
+            liveBoxes.Add(new KeyValuePair<LiveKind, CheckBox>(LiveKind.Alerts, alerts));
+            y += S(30);
+            cpuLimit = LimitRow(page, "CPU hotter than", "°C", 60, 105, ref y);
+            gpuLimit = LimitRow(page, "GPU hotter than", "°C", 50, 100, ref y);
+            batteryLimit = LimitRow(page, "Battery below", "%", 5, 50, ref y);
+            gpuBackgroundBox = Check(page, "Watch the GPU in the background", S(44), y);
+            gpuBackgroundBox.CheckedChanged += delegate { SaveAlerts(); };
+            y += S(26);
+            var gpuNote = Label(page, "Otherwise the GPU is only checked while the notch is open: reading it keeps a laptop's GPU awake.", S(64), y);
+            gpuNote.ForeColor = Muted;
+        }
+
+        NumericUpDown LimitRow(Panel page, string label, string unit, int min, int max, ref int y)
+        {
+            Label(page, label, S(44), y + S(3));
+            var box = new NumericUpDown
+            {
+                Bounds = new Rectangle(S(190), y, S(64), S(26)),
+                Minimum = min,
+                Maximum = max,
+                BackColor = Field,
+                ForeColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                TextAlign = HorizontalAlignment.Center,
+            };
+            box.ValueChanged += delegate { SaveAlerts(); };
+            page.Controls.Add(box);
+            Label(page, unit, S(262), y + S(3));
+            y += S(32);
+            return box;
+        }
+
+        void SaveAlerts()
+        {
+            if (loading) return;
+            notch.SetAlerts((int)cpuLimit.Value, (int)gpuLimit.Value, (int)batteryLimit.Value, gpuBackgroundBox.Checked);
+        }
+
+        void UpdateAlertFields()
+        {
+            bool on = (notch.Live & LiveKind.Alerts) != 0;
+            cpuLimit.Enabled = gpuLimit.Enabled = batteryLimit.Enabled = gpuBackgroundBox.Enabled = on;
+        }
+
         // MARK: Reading the notch's state
 
         void Reload()
@@ -344,6 +424,13 @@ namespace WinNotch
                 barRadio.Checked = notch.Meters == NotchWindow.MeterStyle.Bar;
                 ringRadio.Checked = notch.Meters == NotchWindow.MeterStyle.Ring;
                 resetButton.Enabled = notch.Arranged;
+
+                foreach (var pair in liveBoxes) pair.Value.Checked = (notch.Live & pair.Key) != 0;
+                cpuLimit.Value = Math.Max(cpuLimit.Minimum, Math.Min(cpuLimit.Maximum, notch.AlertCpu));
+                gpuLimit.Value = Math.Max(gpuLimit.Minimum, Math.Min(gpuLimit.Maximum, notch.AlertGpu));
+                batteryLimit.Value = Math.Max(batteryLimit.Minimum, Math.Min(batteryLimit.Maximum, notch.AlertBattery));
+                gpuBackgroundBox.Checked = notch.GpuBackground;
+                UpdateAlertFields();
             }
             finally { loading = false; }
         }
