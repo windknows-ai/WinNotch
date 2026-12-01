@@ -469,7 +469,10 @@ namespace WinNotch
             if (needed <= canvasW && (!allowShrink || needed > canvasW - 64)) return;
             canvasW = needed;
             origin = new Point(screen.X + (screen.Width - canvasW) / 2, screen.Y);
-            Bounds = new Rectangle(origin, new Size(canvasW, canvasH));
+            // Once the window exists, it's never moved or resized on its own: the next frame's
+            // UpdateLayeredWindow sets position, size and pixels in one go. Moving it here first
+            // showed the old, narrower frame at the new, further-left position for a frame or two.
+            if (!IsHandleCreated) Bounds = new Rectangle(origin, new Size(canvasW, canvasH));
             if (gfx != null) CreateSurface();
         }
 
