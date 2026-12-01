@@ -1,0 +1,150 @@
+# WinNotch
+
+A notch for Windows: a small black island at the top of your screen that shows what your PC is
+doing, opens when you point at it, and tucks away into a tiny bump when you don't.
+
+![The open notch with bar meters](docs/notch-bars.png)
+
+Rest the pointer on it for a moment and it drops open into live charts:
+
+![The detail view with Task Manager-style charts](docs/detail.png)
+
+## Features
+
+- **Bump, notch, detail.** Normally just a small ledge on the screen edge. Push the pointer
+  against it and it springs open; keep it there for 2.5 s and it opens into cards with a
+  Task Manager-style chart of the last minute for each reading.
+- **Your choice of readings:** CPU usage, temperature, clock and power; memory; NVIDIA GPU
+  usage, temperature, clock, power and fan; frame rate and 1% low of the app in front; network
+  speed; clock, date and battery.
+- **Arrange by dragging:** long-press a group in the open notch and drag it where you want it.
+  The clock stays in the middle.
+- **Bars or rings** for usage meters.
+- **Live activities:** the notch can show a short message on its own (the groundwork for
+  volume, charging and other popups).
+- **Global shortcut** (Ctrl+Alt+N by default) to open it and keep it open.
+- **Launch at login**, a **settings window**, and support for **any display** you pick.
+- **Light:** about 0.5% of one CPU core and ~30 MB while idle; animations run at your display's
+  refresh rate.
+
+![Ring meters](docs/notch-rings.png)
+
+## Requirements
+
+- Windows 10 (2004 or later) or Windows 11, 64-bit.
+- .NET Framework 4.8, which Windows already includes. No SDK or Visual Studio needed.
+- Optional: an NVIDIA GPU for GPU readings (read through the driver's `nvml.dll`).
+- Optional: for frame rates, an administrator account or membership in the
+  *Performance Log Users* group (frame rates are counted with Event Tracing for Windows).
+
+## Build and run
+
+WinNotch is built with the C# compiler that ships with Windows:
+
+```powershell
+git clone https://github.com/<you>/WinNotch.git
+cd WinNotch
+.\build.ps1 run
+```
+
+`build.ps1` compiles `WinNotch.exe` next to the sources; `run` also stops a running copy and
+starts the new one. If PowerShell refuses to run the script, allow it for this window first:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+```
+
+To start WinNotch when you sign in, turn on **Launch at login** in the right-click menu or in
+Settings (it adds an entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; no admin
+rights needed).
+
+## Using it
+
+| Do this | And |
+| --- | --- |
+| Push the pointer against the bump | The notch opens; move away and it tucks back |
+| Keep the pointer on the open notch for 2.5 s | The detail view opens with charts |
+| Long-press a group, then drag | Move it; drop it anywhere, including across the clock |
+| Right-click the notch or the bump | Mode, Show, Display, Launch at login, Settings, Quit |
+| Ctrl+Alt+N | Open and keep open; press again to close |
+
+**Modes** (right-click menu or Settings → General):
+
+| Mode | Behavior |
+| --- | --- |
+| **Bump** (default) | Always the bump, opening when you point at it |
+| **Auto** | The notch while nothing covers its spot, the bump while a window does |
+| **Notch** | Always the notch |
+
+**What it shows** (right-click → Show, or Settings → Content). Items your PC can't read are
+greyed out with the reason.
+
+| Group | Items | Read from |
+| --- | --- | --- |
+| CPU | Usage, temperature, clock speed, power | System times; performance counters (Thermal Zone, Processor Information, Energy Meter) |
+| Memory | Usage | `GlobalMemoryStatusEx` |
+| GPU | Usage, temperature, clock speed, power, fan speed | NVML, only while the notch is open, so a laptop's GPU can sleep |
+| Frame rate | FPS, 1% low | DXGI and D3D9 present events of the app in front (or the child process that draws for it, as browsers do) |
+| Network | Download and upload speed | Wi-Fi and Ethernet adapters |
+| | Clock, date, battery | |
+
+Notes:
+- CPU temperature is the hottest ACPI thermal zone, which follows the CPU on laptops.
+- 1% low is the average rate of the slowest 1% of frames over the last 10 seconds.
+- GPU voltage isn't shown: NVML doesn't provide it. Laptop GPUs usually don't report a fan.
+- The GPU chart in the detail view starts when the notch opens, because the GPU is only read
+  then. The other charts always cover the full minute.
+
+## Privacy
+
+WinNotch makes no network requests and collects nothing. Everything it reads stays on your PC,
+and the only file it writes is `%APPDATA%\WinNotch\settings.ini` (your choices).
+
+## Project layout
+
+| File | What's in it |
+| --- | --- |
+| `Notch.cs` | Program entry, the notch window: shape, animation, layout, header, dragging, menu |
+| `Detail.cs` | The detail view: history, cards and charts |
+| `Activities.cs` | Live activities: short-lived content the notch shows on its own |
+| `Sensors.cs` | CPU and GPU sensors, and the ETW frame counter |
+| `Startup.cs` | Launch at login and the global shortcut |
+| `SettingsWindow.cs` | The settings window |
+| `build.ps1` | Builds `WinNotch.exe` with the system C# compiler |
+| `docs/` | Images for this README (made with `--snapshot`) |
+
+## Command-line options
+
+| Option | Does |
+| --- | --- |
+| `--bump`, `--auto`, `--notch` | Use that mode for this run, without saving it |
+| `--settings [general\|content]` | Open the settings window at launch |
+| `--autostart on\|off` | Turn launch at login on or off, then exit |
+| `--detail` | Open the detail view after a few seconds and keep it open |
+| `--activity-test` | Show a sample live activity |
+| `--snapshot file.png` | Save just the notch (transparent background) once it settles, then exit |
+| `--demo` | Flip between bump and notch a few times |
+| `--debug` | Write `WinNotch.log` next to the exe |
+
+## How it works
+
+- **Smooth frames:** a helper thread waits on `DwmFlush` (the compositor's frame), so the
+  morph runs at the display's refresh rate. Each frame draws into one persistent premultiplied
+  bitmap that goes straight to `UpdateLayeredWindow`; nothing is allocated per frame.
+- **Low latency:** window moves, focus changes, minimize/restore and show/hide arrive as
+  WinEvents, so "is the notch covered?" is checked the moment it can change, not on a timer.
+- **Sharp text:** ClearType needs an opaque background, so text is drawn with GDI ClearType onto
+  an opaque black buffer and copied into the (solid black) notch.
+- **Shape:** concave fillets flare into the screen edge and the sides drop into rounded bottom
+  corners; springs morph the width, height and corners between bump, notch and detail.
+- **Frame rate:** a real-time ETW session receives only the DXGI and D3D9 "present" events
+  (an event-ID filter drops the rest), and frames are counted per process.
+
+## Credits
+
+Inspired by [Bubble](https://github.com/Vasiniks/bubble) for macOS and
+[boring.notch](https://github.com/TheBoredTeam/boring.notch). The code here is WinNotch's own.
+
+## License
+
+[MIT](LICENSE)

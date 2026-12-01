@@ -1,0 +1,2149 @@
+// WinNotch: a virtual notch for Windows, drawn at the top center of a screen (the primary one
+// unless another is picked).
+//
+// Two looks, one shape:
+//   * Bump:  a tiny black ledge on the screen edge. Push the pointer against it and it springs
+//     open into the notch; move away and it tucks back.
+//   * Notch: a black island hugging the top edge (concave top corners, rounded bottom).
+//
+// Modes (right-click menu, remembered in %APPDATA%\WinNotch\settings.ini):
+//   * Bump (default): always the bump, opening on hover, whatever windows are open.
+//   * Auto: the notch while nothing sits under it, the bump while a window covers that area.
+//   * Notch: always the notch.
+//
+// Smoothness: frames are paced by the compositor (DwmFlush on a helper thread), so the
+// morph runs at the display's refresh rate, and each frame draws into one persistent
+// premultiplied DIB that goes straight to UpdateLayeredWindow, with no per-frame allocation.
+//
+// Latency: window moves, focus changes, minimize/restore and show/hide arrive as WinEvents,
+// so "is it covered?" is re-checked the moment something changes instead of on a poll.
+//
+// Built with the C# 5 compiler that ships with Windows (see build.ps1). The rest of the window
+// lives in Detail.cs, Activities.cs and Startup.cs (partial class); sensors in Sensors.cs.
+// Command-line options are listed in README.md.
+
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO;
+using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace WinNotch
+{
+    static class Program
+    {
+        public static bool Debug;
+        public static bool Demo;
+        /// --detail: open the detail view a few seconds after launch and keep it open (testing).
+        public static bool ForceDetail;
+        /// --activity-test: show a sample live activity a few seconds after launch.
+        public static bool ActivityTest;
+        /// --settings [content]: open the settings window at launch, on that page.
+        public static string OpenSettingsPage;
+        /// --snapshot file.png: once the notch has settled, save just it (transparent
+        /// background) and exit. For documentation images.
+        public static string SnapshotPath;
+        /// A mode forced from the command line for this run; null uses the saved one.
+        public static NotchMode? StartMode;
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            // --autostart on|off: set launch at login and exit (for scripts and installers).
+            int autostart = Array.IndexOf(args, "--autostart");
+            if (autostart >= 0)
+            {
+                bool on = autostart + 1 < args.Length && args[autostart + 1] == "on";
+                Autostart.Set(on);
+                return 0;
+            }
+
+            Debug = Array.IndexOf(args, "--debug") >= 0;
+            Demo = Array.IndexOf(args, "--demo") >= 0;
+            ForceDetail = Array.IndexOf(args, "--detail") >= 0;
+            ActivityTest = Array.IndexOf(args, "--activity-test") >= 0;
+            int settings = Array.IndexOf(args, "--settings");
+            if (settings >= 0) OpenSettingsPage = settings + 1 < args.Length && !args[settings + 1].StartsWith("--") ? args[settings + 1] : "general";
+            int snapshot = Array.IndexOf(args, "--snapshot");
+            if (snapshot >= 0 && snapshot + 1 < args.Length) SnapshotPath = Path.GetFullPath(args[snapshot + 1]);
+            if (Array.IndexOf(args, "--notch") >= 0) StartMode = NotchMode.AlwaysNotch;
+            if (Array.IndexOf(args, "--bump") >= 0) StartMode = NotchMode.AlwaysBump;
+            if (Array.IndexOf(args, "--auto") >= 0) StartMode = NotchMode.Auto;
+
+            bool created;
+            using (var mutex = new Mutex(true, "WinNotch.SingleInstance", out created))
+            {
+                if (!created) return 0;
+                // Per-monitor DPI aware (v2), so every coordinate below is in physical pixels.
+                try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
+                Autostart.Repair();
+                Application.EnableVisualStyles();
+                Application.Run(new NotchWindow());
+            }
+            return 0;
+        }
+
+        public static void Log(string line)
+        {
+            if (!Debug) return;
+            try
+            {
+                File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WinNotch.log"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + "  " + line + Environment.NewLine);
+            }
+            catch { }
+        }
+    }
+
+    enum NotchMode { Auto, AlwaysNotch, AlwaysBump }
+
+    /// What the open notch can show. Items are drawn in groups (see Group); the names are what
+    /// settings.ini stores, so keep them stable.
+    [Flags]
+    enum Item
+    {
+        None = 0,
+        Cpu = 1, Ram = 2, Network = 4, Clock = 8, Date = 16, Battery = 32,
+        CpuTemp = 1 << 6, CpuClock = 1 << 7, CpuPower = 1 << 8,
+        Gpu = 1 << 9, GpuTemp = 1 << 10, GpuClock = 1 << 11, GpuPower = 1 << 12, GpuFan = 1 << 13,
+        Fps = 1 << 14, FpsLow = 1 << 15,
+    }
+
+    /// Items drawn together under one label, in reading order left to right. The clock sits
+    /// between them, at the split that balances the two sides.
+    enum Group { Cpu, Ram, Gpu, Fps, Network, Date, Battery }
+
+    /// key=value lines in %APPDATA%\WinNotch\settings.ini. Only what the user picked is stored.
+    static class Settings
+    {
+        static readonly string FilePath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WinNotch", "settings.ini");
+        static System.Collections.Generic.Dictionary<string, string> values;
+
+        static void Load()
+        {
+            if (values != null) return;
+            values = new System.Collections.Generic.Dictionary<string, string>();
+            try
+            {
+                if (!File.Exists(FilePath)) return;
+                foreach (var line in File.ReadAllLines(FilePath))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq > 0) values[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+                }
+            }
+            catch { }
+        }
+
+        public static string Get(string key)
+        {
+            Load();
+            string value;
+            return values.TryGetValue(key, out value) ? value : null;
+        }
+
+        public static void Set(string key, string value)
+        {
+            Load();
+            values[key] = value ?? "";
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                var lines = new System.Collections.Generic.List<string>();
+                foreach (var pair in values) lines.Add(pair.Key + "=" + pair.Value);
+                File.WriteAllLines(FilePath, lines.ToArray());
+            }
+            catch { }
+        }
+    }
+
+    sealed partial class NotchWindow : Form
+    {
+        // Shape sizes, in DIPs (scaled by the monitor's DPI).
+        const float NotchH = 32f, NotchTop = 8f, NotchBottom = 14f;
+        const float BumpW = 64f, BumpH = 6f, BumpTop = 3f, BumpBottom = 3f;
+        const float ShadowPad = 14f;
+        const float MinNotchW = 180f;
+        const Item DefaultItems = Item.Cpu | Item.Ram | Item.Clock | Item.Date | Item.Battery;
+
+        // Timing, in seconds.
+        const double HoverOpenDelay = 0.04;
+        const double HoverCloseDelay = 0.15;
+        const double CoverageThrottle = 0.012;
+
+        static readonly CultureInfo English = CultureInfo.GetCultureInfo("en-US");
+
+        // The notch's width: notchW is what's drawn, springing toward notchWTarget (what the
+        // shown items need) whenever items are switched on or off.
+        float notchW, notchWTarget, wv;
+        float headerWTarget;     // what the header's groups need (notchWTarget unless an activity shows)
+        float maxNotchW;         // nearly the screen's width
+        Item shown = DefaultItems;
+        IntPtr measureDc;
+        float scale = 1f;
+        Rectangle screen;
+        Rectangle notchRect;     // where the full notch sits, in screen pixels
+        Point origin;            // window top-left
+        int canvasW, canvasH;
+
+        // Drawing surface: one top-down 32-bit premultiplied DIB, reused for every frame.
+        IntPtr screenDc, memDc, dib, oldBitmap;
+        Bitmap surface;
+        Graphics gfx;
+
+        // Spring-driven morph: 0 = bump, 1 = notch.
+        double p, v, target;
+        double lastTick;
+        readonly Stopwatch clock = Stopwatch.StartNew();
+
+        // Frame pacing: a helper thread waits for each compositor frame and asks the UI
+        // thread for one step, never queuing more than one.
+        volatile bool animating;
+        int frameQueued;
+        readonly AutoResetEvent frameSignal = new AutoResetEvent(false);
+        Action frameAction;
+        int animFrames;
+        double animStart, renderTime;
+
+        readonly System.Windows.Forms.Timer pollTimer = new System.Windows.Forms.Timer();
+        readonly System.Windows.Forms.Timer metricsTimer = new System.Windows.Forms.Timer();
+
+        NotchMode mode = NotchMode.Auto;
+        bool covered, hovering;
+        double hoverSince = -1, leaveSince = -1;
+        double lastCoverageCheck = -1;
+        bool coverageDirty;
+        bool activityTestShown;
+        int pollCount;
+        string coveredBy = "";
+
+        // WinEvent hooks; the delegate is kept in a field so the GC can't collect it.
+        Native.WinEventProc winEventProc;
+        readonly IntPtr[] hooks = new IntPtr[4];
+
+        // Metrics, sampled once a second.
+        double cpu, mem;
+        int battery = -1;
+        bool charging;
+        long lastIdle, lastKernel, lastUser;
+
+        // Network throughput in bytes/s, sampled only while it's shown.
+        double netDown, netUp;
+        long lastRx, lastTx;
+        double lastNetTime;
+
+        // CPU/GPU sensors (own thread) and the foreground app's frame rate (ETW).
+        readonly HardwareSensors sensors = new HardwareSensors();
+        readonly FrameCounter frames = new FrameCounter();
+        float fps = float.NaN, fpsLow = float.NaN;
+        const Item FrameItems = Item.Fps | Item.FpsLow;
+
+        readonly ContextMenuStrip menu = new ContextMenuStrip();
+        ToolStripMenuItem autoItem, notchItem, bumpItem;
+
+        // Text: GDI ClearType needs an opaque background, so content is drawn onto an opaque
+        // black buffer (text with GDI, bars with GDI+), then copied into the notch with full
+        // alpha. The notch is solid black there anyway, so the result is identical, only sharp.
+        IntPtr fontLabel, fontValue, fontTime, fontDate;
+        float fontScale;
+        IntPtr dibBits;
+        IntPtr contentDc, contentDib, contentOld, contentBits;
+        Bitmap contentBmp;
+        Graphics cg;
+        int[] row = new int[0];
+
+        // Which display the notch lives on (its device name), remembered between runs.
+        string displayName;
+        ToolStripMenuItem displayMenu, showMenu;
+
+        public NotchWindow()
+        {
+            Text = "WinNotch";
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            AutoScaleMode = AutoScaleMode.None;
+            TopMost = true;
+
+            measureDc = Native.CreateCompatibleDC(IntPtr.Zero);
+            Item savedItems;
+            string savedShow = Settings.Get("show");
+            if (savedShow != null && Enum.TryParse(savedShow, out savedItems)) shown = savedItems;
+            order = ParseOrder(Settings.Get("order"));
+            shortcut = Shortcut.Parse(Settings.Get("shortcut"));
+            MeterStyle savedStyle;
+            if (Enum.TryParse(Settings.Get("meter"), out savedStyle)) meterStyle = savedStyle;
+            SampleMetrics(); // battery presence affects the width
+            displayName = Settings.Get("display");
+            ComputeGeometry();
+
+            sensors.Needed = (int)shown;
+            sensors.Start();
+            if ((shown & FrameItems) != 0) frames.Start();
+
+            frameAction = Frame;
+            pollTimer.Interval = 25;
+            pollTimer.Tick += delegate { Poll(); };
+            metricsTimer.Interval = 1000;
+            metricsTimer.Tick += delegate
+            {
+                SampleMetrics();
+                // Frames keep being recorded; the rate is only worked out while it can be seen.
+                if (frames.Running && target > 0.5) frames.Read(AppProcesses(), out fps, out fpsLow);
+                RecordHistory();
+                if (Program.SnapshotPath != null && !animating
+                    && Now > (Program.ForceDetail ? 9 : Program.ActivityTest ? 4.5 : 3.5))
+                    SaveSnapshot(Program.SnapshotPath);
+                if (p > 0.5 && !animating) Render();
+            };
+
+            BuildMenu();
+            MouseUp += delegate(object s, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Right && !dragging) menu.Show(Cursor.Position);
+                OnRelease(e);
+            };
+            MouseDown += delegate(object s, MouseEventArgs e) { OnPress(e); };
+            MouseMove += delegate(object s, MouseEventArgs e) { OnPointerMove(e); };
+
+            SystemEvents.DisplaySettingsChanged += delegate { MoveToDisplay(displayName, false); };
+            menu.Opening += delegate { RefreshDisplayMenu(); };
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                // Layered (per-pixel alpha) | tool window (no Alt-Tab) | topmost | never takes focus.
+                cp.ExStyle |= 0x80000 | 0x80 | 0x8 | 0x08000000;
+                return cp;
+            }
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            CreateSurface();
+            covered = IsCovered();
+            lastCoverageCheck = Now;
+            target = p = WantNotch() ? 1 : 0;
+            Program.Log("start: mode=" + mode + " screen=" + screen +" scale=" + scale + " notch=" + notchRect + " covered=" + covered + " by " + coveredBy);
+            Render();
+            if (Program.Debug)
+            {
+                var layout = new StringBuilder("layout: canvas " + canvasW + ", center " + canvasW / 2);
+                foreach (var pair in groupX) layout.Append(", " + pair.Key + "@" + (int)pair.Value + "+" + groupW[pair.Key]);
+                Program.Log(layout.ToString());
+            }
+
+            var frameThread = new Thread(FrameLoop);
+            frameThread.IsBackground = true;
+            frameThread.Name = "WinNotch frames";
+            frameThread.Start();
+
+            InstallHooks();
+            RegisterShortcut();
+            pollTimer.Start();
+            metricsTimer.Start();
+            if (Program.Demo) StartDemo();
+            if (Program.OpenSettingsPage != null) OpenSettings(Program.OpenSettingsPage);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            animating = false;
+            pollTimer.Stop();
+            metricsTimer.Stop();
+            foreach (var hook in hooks)
+                if (hook != IntPtr.Zero) Native.UnhookWinEvent(hook);
+            frames.Stop(); // ETW sessions outlive their process unless stopped
+            UnregisterShortcut();
+            DestroySurface();
+            DeleteFonts();
+            Native.DeleteDC(measureDc);
+            base.OnFormClosed(e);
+        }
+
+        double Now { get { return clock.Elapsed.TotalSeconds; } }
+
+        // MARK: Geometry
+
+        /// The chosen display, or the primary one if it isn't connected.
+        Screen TargetScreen()
+        {
+            foreach (var s in Screen.AllScreens)
+                if (s.DeviceName == displayName) return s;
+            return Screen.PrimaryScreen;
+        }
+
+        void MoveToDisplay(string name, bool remember)
+        {
+            displayName = name;
+            if (remember) Settings.Set("display", name);
+            ComputeGeometry();
+            CreateSurface();
+            hovering = false;
+            dTarget = dp = dv = 0;
+            CheckCoverage();
+            target = p = WantNotch() ? 1 : 0;
+            v = 0;
+            Render();
+            Program.Log("display: " + screen + " scale=" + scale);
+        }
+
+        void ComputeGeometry()
+        {
+            screen = TargetScreen().Bounds;
+            uint dpiX = 96, dpiY;
+            try
+            {
+                var monitor = Native.MonitorFromPoint(new Native.POINT(screen.X + 1, screen.Y + 1), 1);
+                if (Native.GetDpiForMonitor(monitor, 0, out dpiX, out dpiY) != 0) dpiX = 96;
+            }
+            catch { dpiX = 96; }
+            scale = dpiX / 96f;
+
+            if (fontScale != scale)
+            {
+                fontScale = scale;
+                DeleteFonts();
+                fontLabel = MakeFont(11.5f, 400);
+                fontValue = MakeFont(12.5f, 600);
+                fontTime = MakeFont(15f, 600);
+                fontDate = MakeFont(12f, 400);
+            }
+
+            maxNotchW = screen.Width / scale - 40;
+            canvasH = (int)Math.Ceiling((NotchH + DetailH + 8 + ShadowPad) * scale);
+            canvasW = 0;
+            groupX.Clear(); // pixel positions from another scale; they re-seed in place
+            UpdateTargetWidth();
+            notchW = notchWTarget;
+            wv = 0;
+        }
+
+        /// The notch hugs what it shows; the detail is at least as wide as its cards need.
+        void UpdateTargetWidth()
+        {
+            headerWTarget = Clamp(ContentWidth() / scale, MinNotchW, maxNotchW);
+            // An activity on screen sets the shape's width; the header keeps its own layout.
+            notchWTarget = ActivityVisible ? Clamp(activity.Width, MinNotchW, maxNotchW) : headerWTarget;
+            detailWTarget = DetailWidth();
+            int w = (int)(headerWTarget * scale);
+            notchRect = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y, w, (int)(NotchH * scale));
+            SizeCanvas(false);
+        }
+
+        /// The window (and its drawing buffers) is as wide as the widest shape it may draw, plus
+        /// spring overshoot and shadow: it grows before a wider shape animates in, and shrinks
+        /// once things settle. Every pixel of it is pushed each frame, so smaller is cheaper.
+        void SizeCanvas(bool allowShrink)
+        {
+            float extra = (detailWTarget - headerWTarget) * (float)Math.Max(dp, dTarget);
+            float widest = Math.Max(notchWTarget, notchW) + Math.Max(0, extra);
+            int needed = Math.Min(screen.Width, (int)Math.Ceiling((widest * 1.08f + 2 * ShadowPad) * scale));
+            if (needed <= canvasW && (!allowShrink || needed > canvasW - 64)) return;
+            canvasW = needed;
+            origin = new Point(screen.X + (screen.Width - canvasW) / 2, screen.Y);
+            Bounds = new Rectangle(origin, new Size(canvasW, canvasH));
+            if (gfx != null) CreateSurface();
+        }
+
+        internal void ToggleItem(Item item)
+        {
+            shown ^= item;
+            Settings.Set("show", shown.ToString());
+            if (item == Item.Network && Shows(item))
+            {
+                lastNetTime = 0; // fresh baseline, no stale rate
+                SampleNetwork();
+            }
+            UpdateSensorNeeds();
+            sensors.Poke();
+            if ((shown & FrameItems) != 0) frames.Start();
+            else frames.Stop();
+            UpdateTargetWidth();
+            StartAnimation();
+        }
+
+        int appPid, familyPid;
+        double familyTime = -10;
+        System.Collections.Generic.HashSet<int> family;
+
+        /// The foreground app's process and its descendants: browsers and Electron apps draw in
+        /// a child "GPU process", so that's where their frames are presented. Rebuilt when the
+        /// foreground app changes, or every 3 seconds (children come and go).
+        System.Collections.Generic.HashSet<int> AppProcesses()
+        {
+            uint pid;
+            Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out pid);
+            if (pid != myPid && pid != 0) appPid = (int)pid; // our own menu: keep the last app
+            if (family != null && familyPid == appPid && Now - familyTime < 3) return family;
+            familyPid = appPid;
+            familyTime = Now;
+
+            family = new System.Collections.Generic.HashSet<int> { appPid };
+            var children = new System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<int>>();
+            IntPtr snapshot = Native.CreateToolhelp32Snapshot(2, 0); // TH32CS_SNAPPROCESS
+            if (snapshot == new IntPtr(-1)) return family;
+            try
+            {
+                var entry = new Native.PROCESSENTRY32();
+                entry.dwSize = (uint)Marshal.SizeOf(typeof(Native.PROCESSENTRY32));
+                for (bool ok = Native.Process32First(snapshot, ref entry); ok; ok = Native.Process32Next(snapshot, ref entry))
+                {
+                    int parent = (int)entry.th32ParentProcessID;
+                    System.Collections.Generic.List<int> list;
+                    if (!children.TryGetValue(parent, out list)) children[parent] = list = new System.Collections.Generic.List<int>();
+                    list.Add((int)entry.th32ProcessID);
+                }
+            }
+            finally { Native.CloseHandle(snapshot); }
+
+            var queue = new System.Collections.Generic.Queue<int>();
+            queue.Enqueue(appPid);
+            while (queue.Count > 0 && family.Count < 256)
+            {
+                System.Collections.Generic.List<int> list;
+                if (!children.TryGetValue(queue.Dequeue(), out list)) continue;
+                foreach (int child in list)
+                    if (family.Add(child)) queue.Enqueue(child);
+            }
+            return family;
+        }
+
+
+        /// A ClearType Segoe UI at an exact pixel height (weight 600 maps to Segoe UI Semibold).
+        IntPtr MakeFont(float size, int weight)
+        {
+            int px = (int)Math.Round(size * scale);
+            return Native.CreateFont(-px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5 /* CLEARTYPE_QUALITY */, 0, "Segoe UI");
+        }
+
+        void DeleteFonts()
+        {
+            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate })
+                if (font != IntPtr.Zero) Native.DeleteObject(font);
+            fontLabel = fontValue = fontTime = fontDate = IntPtr.Zero;
+        }
+
+        IntPtr CreateDib(out IntPtr bits)
+        {
+            var info = new Native.BITMAPINFOHEADER();
+            info.biSize = (uint)Marshal.SizeOf(typeof(Native.BITMAPINFOHEADER));
+            info.biWidth = canvasW;
+            info.biHeight = -canvasH; // top-down
+            info.biPlanes = 1;
+            info.biBitCount = 32;
+            return Native.CreateDIBSection(screenDc, ref info, 0, out bits, IntPtr.Zero, 0);
+        }
+
+        void CreateSurface()
+        {
+            DestroySurface();
+            screenDc = Native.GetDC(IntPtr.Zero);
+            memDc = Native.CreateCompatibleDC(screenDc);
+            dib = CreateDib(out dibBits);
+            oldBitmap = Native.SelectObject(memDc, dib);
+            // GDI+ draws premultiplied BGRA straight into the DIB, which is what UpdateLayeredWindow wants.
+            surface = new Bitmap(canvasW, canvasH, canvasW * 4, PixelFormat.Format32bppPArgb, dibBits);
+            gfx = Graphics.FromImage(surface);
+            gfx.SmoothingMode = SmoothingMode.AntiAlias;
+            gfx.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            gfx.CompositingQuality = CompositingQuality.HighSpeed;
+
+            // The opaque content buffer, same size, shared by GDI (text) and GDI+ (bars).
+            contentDc = Native.CreateCompatibleDC(screenDc);
+            contentDib = CreateDib(out contentBits);
+            contentOld = Native.SelectObject(contentDc, contentDib);
+            Native.SetBkMode(contentDc, 1); // TRANSPARENT
+            contentBmp = new Bitmap(canvasW, canvasH, canvasW * 4, PixelFormat.Format32bppRgb, contentBits);
+            cg = Graphics.FromImage(contentBmp);
+            cg.SmoothingMode = SmoothingMode.AntiAlias;
+            cg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            if (row.Length < canvasW) row = new int[canvasW];
+        }
+
+        void DestroySurface()
+        {
+            if (cg != null) { cg.Dispose(); cg = null; }
+            if (contentBmp != null) { contentBmp.Dispose(); contentBmp = null; }
+            if (contentDc != IntPtr.Zero)
+            {
+                Native.SelectObject(contentDc, contentOld);
+                Native.DeleteDC(contentDc);
+                contentDc = IntPtr.Zero;
+            }
+            if (contentDib != IntPtr.Zero) { Native.DeleteObject(contentDib); contentDib = IntPtr.Zero; }
+            if (gfx != null) { gfx.Dispose(); gfx = null; }
+            if (surface != null) { surface.Dispose(); surface = null; }
+            if (memDc != IntPtr.Zero)
+            {
+                Native.SelectObject(memDc, oldBitmap);
+                Native.DeleteDC(memDc);
+                memDc = IntPtr.Zero;
+            }
+            if (dib != IntPtr.Zero) { Native.DeleteObject(dib); dib = IntPtr.Zero; }
+            if (screenDc != IntPtr.Zero) { Native.ReleaseDC(IntPtr.Zero, screenDc); screenDc = IntPtr.Zero; }
+        }
+
+        // MARK: State
+
+        bool WantNotch()
+        {
+            if (mode == NotchMode.AlwaysNotch || pinned || ActivityVisible) return true;
+            if (mode == NotchMode.AlwaysBump) return hovering;
+            return !covered || hovering;
+        }
+
+        /// Starts the morph if the wanted shape changed. Safe to call as often as you like.
+        void Evaluate()
+        {
+            double t = WantNotch() ? 1 : 0;
+            if (t == target) return;
+            target = t;
+            // Opening: GPU sensors are only read while open, so read them now.
+            sensors.Open = t > 0.5;
+            if (t > 0.5) sensors.Poke();
+            StartAnimation();
+        }
+
+        void StartAnimation()
+        {
+            if (animating) return;
+            lastTick = Now;
+            animStart = lastTick;
+            animFrames = 0;
+            renderTime = 0;
+            animating = true;
+            frameSignal.Set();
+        }
+
+        void Poll()
+        {
+            double now = Now;
+            sensors.Open = target > 0.5;
+            Native.POINT c;
+            Native.GetCursorPos(out c);
+
+            // Open: the whole notch (plus a little slack) keeps it open.
+            // Bump: the pointer has to be pushed against the top edge, right at the bump.
+            Rectangle hot;
+            if (dTarget > 0.5)
+            {
+                hot = DetailRect();
+                hot.Inflate((int)(8 * scale), 0);
+                hot.Height += (int)(8 * scale);
+            }
+            else if (target > 0.5)
+            {
+                hot = notchRect;
+                hot.Inflate((int)(8 * scale), 0);
+                hot.Height += (int)(8 * scale);
+            }
+            else
+            {
+                int half = (int)((BumpW / 2 + 24) * scale);
+                int cx = screen.X + screen.Width / 2;
+                hot = new Rectangle(cx - half, screen.Y, half * 2, (int)((BumpH + 2) * scale));
+            }
+
+            if (pressing && !dragging && now - pressTime >= LongPress) BeginDrag();
+            bool inside = hot.Contains(c.X, c.Y);
+
+            if (menu.Visible || pressing || dragging)
+            {
+                // Stay open while the menu is up (changes in it show live) or a group is held.
+                hovering = true;
+                hoverSince = -1;
+                leaveSince = -1;
+            }
+            else if (inside)
+            {
+                leaveSince = -1;
+                if (!hovering)
+                {
+                    if (hoverSince < 0) hoverSince = now;
+                    if (now - hoverSince >= HoverOpenDelay) hovering = true;
+                }
+            }
+            else
+            {
+                hoverSince = -1;
+                if (hovering)
+                {
+                    if (leaveSince < 0) leaveSince = now;
+                    if (now - leaveSince >= HoverCloseDelay) hovering = false;
+                }
+            }
+
+            // Resting on the open notch for a while opens the detail; leaving closes it.
+            if (target > 0.5 && inside && !menu.Visible && !pressing && !dragging && dTarget < 0.5)
+            {
+                if (dwellSince < 0) dwellSince = now;
+                if (now - dwellSince >= DetailDelay && CardGroups().Count > 0) SetDetail(true);
+            }
+            else if (!inside || pressing || dragging || menu.Visible)
+            {
+                dwellSince = -1;
+            }
+            if (Program.ForceDetail)
+            {
+                if (now > 4 && target > 0.5 && dTarget < 0.5) SetDetail(true);
+            }
+            else if (dTarget > 0.5 && !pinned && (!hovering || target < 0.5)) SetDetail(false);
+            if (Program.ActivityTest && now > 3 && !activityTestShown)
+            {
+                activityTestShown = true;
+                ShowMessage("test", "Live activities", "work", 3);
+            }
+            TickActivities(now);
+
+            // Near the top edge, check the pointer every 15 ms; elsewhere every 60 ms is plenty.
+            bool near = hovering || c.Y - screen.Y < (220 + DetailH) * scale;
+            int interval = near ? 15 : 60;
+            if (pollTimer.Interval != interval) pollTimer.Interval = interval;
+
+            pollCount++;
+            // Events cover almost everything; this catches what they don't, twice a second.
+            if (coverageDirty || now - lastCoverageCheck >= 0.5) CheckCoverage();
+            if (pollCount % 60 == 0 && !menu.Visible)
+            {
+                // Other topmost windows can end up above us; quietly take the top back.
+                Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            }
+            Evaluate();
+        }
+
+        int eventCount, windowEventCount, coverageChecks;
+
+        void CheckCoverage()
+        {
+            coverageChecks++;
+            coverageDirty = false;
+            lastCoverageCheck = Now;
+            bool was = covered;
+            covered = IsCovered();
+            if (was != covered)
+            {
+                Program.Log("covered=" + covered + (covered ? " by " + coveredBy : ""));
+                Evaluate();
+            }
+        }
+
+        // MARK: WinEvents
+
+        void InstallHooks()
+        {
+            winEventProc = OnWinEvent;
+            const uint outOfContext = 0x0000 | 0x0002; // WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
+            hooks[0] = Native.SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, winEventProc, 0, 0, outOfContext); // foreground
+            hooks[1] = Native.SetWinEventHook(0x000A, 0x000B, IntPtr.Zero, winEventProc, 0, 0, outOfContext); // move/size start, end
+            hooks[2] = Native.SetWinEventHook(0x0016, 0x0017, IntPtr.Zero, winEventProc, 0, 0, outOfContext); // minimize start, end
+            hooks[3] = Native.SetWinEventHook(0x8001, 0x800B, IntPtr.Zero, winEventProc, 0, 0, outOfContext); // destroy, show, hide, reorder, location
+        }
+
+        void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+        {
+            eventCount++;
+            // Only whole top-level windows, not carets, cursors or controls inside them.
+            if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return;
+            if (Native.GetAncestor(hwnd, 2) != hwnd) return;
+
+            if (eventType == 0x800B)
+            {
+                // Location changes stream in (some apps fire them every frame), so only act on
+                // one that can change the answer: the covering window leaving the area, or a
+                // window entering it while nothing covers it.
+                bool inside = Intersects(hwnd);
+                if (hwnd == coveringHwnd ? inside : (!inside || covered)) return;
+            }
+
+            windowEventCount++;
+            if (Program.Debug && windowEventCount % 50 == 0)
+                Program.Log("events: " + eventCount + " total, " + windowEventCount + " relevant, " + coverageChecks + " checks; last " + eventType.ToString("X4"));
+            if (Now - lastCoverageCheck >= CoverageThrottle) CheckCoverage();
+            else coverageDirty = true; // the next poll picks it up
+        }
+
+        // MARK: Frames
+
+        void FrameLoop()
+        {
+            while (true)
+            {
+                frameSignal.WaitOne();
+                while (animating)
+                {
+                    // Blocks until the compositor's next frame: vsync pacing at the display's rate.
+                    if (Native.DwmFlush() != 0) Thread.Sleep(4);
+                    if (Interlocked.Exchange(ref frameQueued, 1) == 0)
+                    {
+                        try { BeginInvoke(frameAction); }
+                        catch { return; }
+                    }
+                }
+            }
+        }
+
+        void Frame()
+        {
+            Interlocked.Exchange(ref frameQueued, 0);
+            if (!animating) return;
+
+            double now = Now;
+            double dt = Math.Min(now - lastTick, 1 / 30.0);
+            lastTick = now;
+
+            // Opening springs with a small bounce; closing settles without one.
+            double response = target > 0.5 ? 0.26 : 0.22;
+            double damping = target > 0.5 ? 0.78 : 1.0;
+            double k = Math.Pow(2 * Math.PI / response, 2);
+            double c = 4 * Math.PI * damping / response;
+            const int steps = 8;
+            double h = dt / steps;
+            // Width follows the shown items with a critically damped spring.
+            const double widthResponse = 0.3;
+            double kw = Math.Pow(2 * Math.PI / widthResponse, 2);
+            double cw = 4 * Math.PI / widthResponse;
+            // The detail drops open with a slight give and folds back without one.
+            const double detailResponse = 0.34;
+            double kd = Math.Pow(2 * Math.PI / detailResponse, 2);
+            double cd = 4 * Math.PI * (dTarget > 0.5 ? 0.84 : 1.0) / detailResponse;
+            for (int i = 0; i < steps; i++)
+            {
+                double a = -k * (p - target) - c * v;
+                v += a * h;
+                p += v * h;
+                double aw = -kw * (notchW - notchWTarget) - cw * wv;
+                wv += (float)(aw * h);
+                notchW += (float)(wv * h);
+                double ad = -kd * (dp - dTarget) - cd * dv;
+                dv += ad * h;
+                dp += dv * h;
+            }
+            bool detailSettled = Math.Abs(dp - dTarget) < 0.0005 && Math.Abs(dv) < 0.005;
+            if (detailSettled)
+            {
+                dp = dTarget;
+                dv = 0;
+            }
+            bool widthSettled = Math.Abs(notchW - notchWTarget) < 0.05f && Math.Abs(wv) < 0.5f;
+            if (widthSettled)
+            {
+                notchW = notchWTarget;
+                wv = 0;
+            }
+            UpdateLayout();
+            bool layoutSettled = StepLayout(dt);
+            bool activitySettled = StepActivity(dt);
+            bool settled = widthSettled && layoutSettled && detailSettled && activitySettled && !dragging
+                && Math.Abs(p - target) < 0.0004 && Math.Abs(v) < 0.004;
+            if (settled)
+            {
+                p = target;
+                v = 0;
+                SizeCanvas(true); // shrink back once nothing wide is on screen
+            }
+
+            long before = Stopwatch.GetTimestamp();
+            Render();
+            renderTime += (Stopwatch.GetTimestamp() - before) / (double)Stopwatch.Frequency;
+            animFrames++;
+
+            if (settled)
+            {
+                animating = false;
+                double span = Now - animStart;
+                Program.Log(string.Format(English, "anim to {0}: {1} frames in {2:F3}s = {3:F0} fps, render {4:F2} ms/frame",
+                    target > 0.5 ? "notch" : "bump", animFrames, span, animFrames / Math.Max(span, 1e-6), renderTime * 1000 / Math.Max(animFrames, 1)));
+            }
+        }
+
+        void StartDemo()
+        {
+            var demo = new System.Windows.Forms.Timer();
+            var startMode = mode;
+            int flips = 0;
+            demo.Interval = 1300;
+            demo.Tick += delegate
+            {
+                flips++;
+                if (flips > 6)
+                {
+                    demo.Stop();
+                    SetMode(startMode, false);
+                    Evaluate();
+                    return;
+                }
+                SetMode(target > 0.5 ? NotchMode.AlwaysBump : NotchMode.AlwaysNotch, false);
+                Evaluate();
+            };
+            demo.Start();
+        }
+
+        // MARK: Is anything under the notch?
+
+        static readonly string[] ShellClasses =
+        {
+            "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+            "XamlExplorerHostIslandWindow", "TopLevelWindowForOverflowXamlIsland",
+            "Windows.UI.Core.CoreWindow",
+        };
+
+        readonly StringBuilder className = new StringBuilder(256);
+        readonly uint myPid = (uint)Process.GetCurrentProcess().Id;
+        IntPtr coveringHwnd;
+
+        static Rectangle FrameBounds(IntPtr hwnd)
+        {
+            Native.RECT r;
+            if (Native.DwmGetWindowAttribute(hwnd, 9, out r, Marshal.SizeOf(typeof(Native.RECT))) != 0)
+                Native.GetWindowRect(hwnd, out r);
+            return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+        }
+
+        bool Intersects(IntPtr hwnd)
+        {
+            return Native.IsWindowVisible(hwnd) && !Native.IsIconic(hwnd) && FrameBounds(hwnd).IntersectsWith(notchRect);
+        }
+
+        bool IsCovered()
+        {
+            Rectangle area = notchRect;
+            bool found = false;
+            IntPtr self = Handle;
+            coveringHwnd = IntPtr.Zero;
+
+            Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+            {
+                if (hwnd == self || !Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return true;
+
+                int ex = Native.GetWindowLong(hwnd, -20);
+                if ((ex & 0x80) != 0 && (ex & 0x40000) == 0) return true;   // tool window, not an app window
+                if ((ex & 0x20) != 0 && (ex & 0x80000) != 0) return true;   // click-through overlay
+
+                var rect = FrameBounds(hwnd);
+                if (rect.Width < 8 || rect.Height < 8 || !rect.IntersectsWith(area)) return true;
+
+                int cloaked;
+                if (Native.DwmGetWindowAttribute(hwnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+
+                uint pid;
+                Native.GetWindowThreadProcessId(hwnd, out pid);
+                if (pid == myPid) return true;
+
+                className.Length = 0;
+                Native.GetClassName(hwnd, className, className.Capacity);
+                if (Array.IndexOf(ShellClasses, className.ToString()) >= 0) return true;
+
+                found = true;
+                coveringHwnd = hwnd;
+                if (Program.Debug)
+                {
+                    var title = new StringBuilder(256);
+                    Native.GetWindowText(hwnd, title, title.Capacity);
+                    coveredBy = "\"" + title + "\" [" + className + "] " + rect;
+                }
+                return false;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        // MARK: Metrics
+
+        void SampleMetrics()
+        {
+            long idle, kernel, user;
+            if (Native.GetSystemTimes(out idle, out kernel, out user))
+            {
+                if (lastKernel != 0)
+                {
+                    long total = (kernel - lastKernel) + (user - lastUser);
+                    long busy = total - (idle - lastIdle);
+                    if (total > 0) cpu = Clamp01(busy / (double)total);
+                }
+                lastIdle = idle;
+                lastKernel = kernel;
+                lastUser = user;
+            }
+
+            var status = new Native.MEMORYSTATUSEX();
+            status.dwLength = (uint)Marshal.SizeOf(typeof(Native.MEMORYSTATUSEX));
+            if (Native.GlobalMemoryStatusEx(ref status))
+            {
+                mem = status.dwMemoryLoad / 100.0;
+                memTotal = status.ullTotalPhys;
+                memUsed = status.ullTotalPhys - status.ullAvailPhys;
+            }
+
+            Native.SYSTEM_POWER_STATUS power;
+            if (Native.GetSystemPowerStatus(out power) && (power.BatteryFlag & 128) == 0 && power.BatteryLifePercent <= 100)
+            {
+                battery = power.BatteryLifePercent;
+                charging = power.ACLineStatus == 1;
+            }
+            else
+            {
+                battery = -1;
+            }
+
+            if (Shows(Item.Network)) SampleNetwork();
+        }
+
+        /// Bytes in and out across the physical adapters (Wi-Fi, Ethernet), so virtual
+        /// switches, VPN tunnels and loopback don't double-count traffic.
+        void SampleNetwork()
+        {
+            long rx = 0, tx = 0;
+            try
+            {
+                foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (adapter.OperationalStatus != OperationalStatus.Up) continue;
+                    var type = adapter.NetworkInterfaceType;
+                    if (type != NetworkInterfaceType.Ethernet && type != NetworkInterfaceType.Wireless80211
+                        && type != NetworkInterfaceType.GigabitEthernet) continue;
+                    string name = (adapter.Description + " " + adapter.Name).ToLowerInvariant();
+                    if (name.Contains("virtual") || name.Contains("hyper-v") || name.Contains("vethernet")
+                        || name.Contains("vmware") || name.Contains("vpn") || name.Contains("tap-")
+                        || name.Contains("bluetooth") || name.Contains("loopback")) continue;
+                    var stats = adapter.GetIPv4Statistics();
+                    rx += stats.BytesReceived;
+                    tx += stats.BytesSent;
+                }
+            }
+            catch { return; }
+
+            double now = Now;
+            if (lastNetTime > 0 && now > lastNetTime)
+            {
+                netDown = Math.Max(0, (rx - lastRx) / (now - lastNetTime));
+                netUp = Math.Max(0, (tx - lastTx) / (now - lastNetTime));
+            }
+            else
+            {
+                netDown = netUp = 0;
+            }
+            lastRx = rx;
+            lastTx = tx;
+            lastNetTime = now;
+        }
+
+        // MARK: Drawing
+
+        void Render()
+        {
+            if (!IsHandleCreated || gfx == null) return;
+            var g = gfx;
+            float s = scale;
+            float q = (float)p, dq = (float)dp;
+            // Bump → notch by q; the detail adds width, height and rounder corners by dq.
+            float w = (Lerp(BumpW, notchW, q) + (detailWTarget - headerWTarget) * dq) * s;
+            float h = (Math.Max(2f, Lerp(BumpH, NotchH, q)) + DetailH * dq) * s;
+            float rt = Math.Max(0.5f, Lerp(BumpTop, NotchTop, q)) * s;
+            rt = Math.Min(rt, h / 2f);
+            float rb = Math.Max(0f, Math.Min((Lerp(BumpBottom, NotchBottom, q) + (DetailBottom - NotchBottom) * dq) * s, h - rt));
+            float x0 = (canvasW - w) / 2f;
+
+            g.Clear(Color.Transparent);
+            using (var path = NotchPath(x0, w, h, rt, rb))
+            {
+                float shadow = Clamp01((q - 0.4f) / 0.6f) * (covered ? 0.6f : 1f);
+                if (shadow > 0) DrawShadow(g, path, shadow);
+
+                g.FillPath(Brushes.Black, path);
+
+                float content = Clamp01((q - 0.62f) / 0.38f);
+                if (content > 0)
+                {
+                    g.Flush(FlushIntention.Sync);
+                    DrawContent(x0, w, h, rt, rb, content, dq);
+                }
+            }
+            Push();
+        }
+
+        /// The notch outline: concave fillets flare into the screen's top edge, then the sides
+        /// drop straight down into rounded bottom corners. Starts above y = 0 so the top edge
+        /// is solid rather than anti-aliased.
+        static GraphicsPath NotchPath(float x, float w, float h, float rt, float rb)
+        {
+            float l = x, r = x + w;
+            var path = new GraphicsPath();
+            path.AddLine(l, -2, l, 0);
+            AddQuad(path, l, 0, l + rt, 0, l + rt, rt);
+            path.AddLine(l + rt, rt, l + rt, h - rb);
+            AddQuad(path, l + rt, h - rb, l + rt, h, l + rt + rb, h);
+            path.AddLine(l + rt + rb, h, r - rt - rb, h);
+            AddQuad(path, r - rt - rb, h, r - rt, h, r - rt, h - rb);
+            path.AddLine(r - rt, h - rb, r - rt, rt);
+            AddQuad(path, r - rt, rt, r - rt, 0, r, 0);
+            path.AddLine(r, 0, r, -2);
+            path.CloseFigure();
+            return path;
+        }
+
+        static void AddQuad(GraphicsPath path, float x0, float y0, float cx, float cy, float x1, float y1)
+        {
+            path.AddBezier(x0, y0,
+                x0 + 2f / 3f * (cx - x0), y0 + 2f / 3f * (cy - y0),
+                x1 + 2f / 3f * (cx - x1), y1 + 2f / 3f * (cy - y1),
+                x1, y1);
+        }
+
+        void DrawShadow(Graphics g, GraphicsPath path, float amount)
+        {
+            var state = g.Save();
+            g.TranslateTransform(0, 2 * scale);
+            for (int i = 6; i >= 1; i--)
+            {
+                using (var pen = new Pen(Color.FromArgb((int)(11 * amount), 0, 0, 0), i * 2.2f * scale))
+                {
+                    pen.LineJoin = LineJoin.Round;
+                    g.DrawPath(pen, path);
+                }
+            }
+            g.Restore(state);
+        }
+
+        // Meters in the open notch, in DIPs.
+        const float MeterW = 44f, MeterH = 3f;
+
+        // Layout, in DIPs: padding at each end, gap between groups, room around the clock,
+        // gap between values inside a group.
+        const float WingPad = 14f, ItemGap = 18f, ClockGap = 28f, ValueGap = 9f;
+
+        static readonly Group[] GroupOrder =
+            { Group.Cpu, Group.Ram, Group.Gpu, Group.Fps, Group.Network, Group.Date, Group.Battery };
+
+        static Item ItemsOf(Group group)
+        {
+            switch (group)
+            {
+                case Group.Cpu: return Item.Cpu | Item.CpuTemp | Item.CpuClock | Item.CpuPower;
+                case Group.Ram: return Item.Ram;
+                case Group.Gpu: return Item.Gpu | Item.GpuTemp | Item.GpuClock | Item.GpuPower | Item.GpuFan;
+                case Group.Fps: return Item.Fps | Item.FpsLow;
+                case Group.Network: return Item.Network;
+                case Group.Date: return Item.Date;
+                default: return Item.Battery;
+            }
+        }
+
+        internal bool Shows(Item item) { return (shown & item) != 0; }
+
+        bool Shows(Group group)
+        {
+            return Shows(ItemsOf(group)) && (group != Group.Battery || battery >= 0);
+        }
+
+        // MARK: Arrangement
+        //
+        // Groups sit in one row with the clock fixed at the center. Until the user drags one,
+        // the split around the clock is automatic (balanced). After that, `order` lists every
+        // group plus the clock's place (ClockSlot), hidden groups included, so a group that's
+        // switched off and on again comes back where it was.
+
+        const int ClockSlot = -1;
+        System.Collections.Generic.List<int> order;      // null: automatic
+        System.Collections.Generic.List<int> dragOrder;  // while dragging: order with the dragged group at its drop spot
+
+        // Each group's left edge relative to the notch's center, in pixels: where it's drawn
+        // (groupX) and where it's heading (groupTarget).
+        readonly System.Collections.Generic.Dictionary<Group, float> groupX = new System.Collections.Generic.Dictionary<Group, float>();
+        readonly System.Collections.Generic.Dictionary<Group, float> groupTarget = new System.Collections.Generic.Dictionary<Group, float>();
+        readonly System.Collections.Generic.Dictionary<Group, int> groupW = new System.Collections.Generic.Dictionary<Group, int>();
+
+        // Long-press drag.
+        const double LongPress = 0.35;   // seconds held before a group lifts
+        const float PillPadX = 8f, PillPadY = 5f; // the lifted group's grey pill, in DIPs
+        const int PressSlop = 6;         // pixels the pointer may wander before that
+        bool pressing, dragging;
+        Point pressPoint, lastPointer;
+        double pressTime;
+        Group pressGroup, dragGroup;
+        float grabOffset, dragX, lift;
+
+        /// Groups left and right of the clock (without the clock, all in `left`).
+        void Arrange(out System.Collections.Generic.List<Group> left, out System.Collections.Generic.List<Group> right)
+        {
+            left = new System.Collections.Generic.List<Group>();
+            right = new System.Collections.Generic.List<Group>();
+            var source = dragging ? dragOrder : order;
+            if (source == null)
+            {
+                AutoSplit(left, right);
+                return;
+            }
+            bool afterClock = false;
+            foreach (int slot in source)
+            {
+                if (slot == ClockSlot) { afterClock = true; continue; }
+                var g = (Group)slot;
+                if (!Shows(g)) continue;
+                (afterClock && Shows(Item.Clock) ? right : left).Add(g);
+            }
+        }
+
+        /// The automatic arrangement: GroupOrder, split around the clock where the wider side is
+        /// as narrow as possible.
+        void AutoSplit(System.Collections.Generic.List<Group> left, System.Collections.Generic.List<Group> right)
+        {
+            var groups = new System.Collections.Generic.List<Group>();
+            foreach (var g in GroupOrder) if (Shows(g)) groups.Add(g);
+            int n = groups.Count, best = n;
+            if (Shows(Item.Clock))
+            {
+                int bestWidth = int.MaxValue;
+                for (int k = 0; k <= n; k++)
+                {
+                    int widest = Math.Max(RowWidth(groups.GetRange(0, k)), RowWidth(groups.GetRange(k, n - k)));
+                    if (widest < bestWidth) { bestWidth = widest; best = k; }
+                }
+            }
+            left.AddRange(groups.GetRange(0, best));
+            right.AddRange(groups.GetRange(best, n - best));
+        }
+
+        int GroupWidth(Group g) { return DrawGroup(g, 0, 40, 1, false); }
+
+        /// Widths come from measure-only passes over fixed-width slots, so they don't change as
+        /// values do.
+        int RowWidth(System.Collections.Generic.List<Group> row)
+        {
+            int gap = (int)Math.Round(ItemGap * scale), total = 0;
+            for (int i = 0; i < row.Count; i++) total += GroupWidth(row[i]) + (i > 0 ? gap : 0);
+            return total;
+        }
+
+        /// Pixels the open notch needs for what's shown. With the clock, it sits dead center with
+        /// room for the wider side on both sides; without it, one centered row.
+        float ContentWidth()
+        {
+            float s = scale;
+            System.Collections.Generic.List<Group> left, right;
+            Arrange(out left, out right);
+            int leftW = RowWidth(left), rightW = RowWidth(right);
+            float content = Shows(Item.Clock)
+                ? 2 * Math.Max(leftW, rightW) + Measure("00:00", fontTime) + 2 * ClockGap * s
+                : leftW;
+            return 2 * (NotchTop + WingPad) * s + content;
+        }
+
+        /// Where each shown group belongs for the target width: the left side from the left
+        /// edge, the right side up to the right edge (or one row centered without the clock).
+        void UpdateLayout()
+        {
+            float s = scale;
+            int gap = (int)Math.Round(ItemGap * s);
+            System.Collections.Generic.List<Group> left, right;
+            Arrange(out left, out right);
+            groupTarget.Clear();
+            groupW.Clear();
+
+            float half = headerWTarget * s / 2, inner = (NotchTop + WingPad) * s;
+            float x = Shows(Item.Clock) ? -half + inner : -RowWidth(left) / 2f;
+            foreach (var g in left) { groupW[g] = GroupWidth(g); groupTarget[g] = x; x += groupW[g] + gap; }
+            x = half - inner - RowWidth(right);
+            foreach (var g in right) { groupW[g] = GroupWidth(g); groupTarget[g] = x; x += groupW[g] + gap; }
+
+            // New groups appear in place; gone ones are forgotten.
+            foreach (var pair in groupTarget)
+                if (!groupX.ContainsKey(pair.Key)) groupX[pair.Key] = pair.Value;
+            var gone = new System.Collections.Generic.List<Group>();
+            foreach (var g in groupX.Keys) if (!groupTarget.ContainsKey(g)) gone.Add(g);
+            foreach (var g in gone) groupX.Remove(g);
+        }
+
+        /// Eases every group toward its slot, and the lifted look in or out. Returns true when
+        /// nothing is moving.
+        bool StepLayout(double dt)
+        {
+            float k = (float)(1 - Math.Exp(-dt / 0.07));
+            bool settled = true;
+            foreach (var g in new System.Collections.Generic.List<Group>(groupTarget.Keys))
+            {
+                float x = groupX[g], t = groupTarget[g];
+                x += (t - x) * k;
+                if (Math.Abs(t - x) < 0.4f) x = t; else settled = false;
+                groupX[g] = x;
+            }
+            float liftTarget = dragging ? 1 : 0;
+            lift += (liftTarget - lift) * (float)(1 - Math.Exp(-dt / 0.05));
+            if (Math.Abs(liftTarget - lift) < 0.01f) lift = liftTarget; else settled = false;
+            return settled;
+        }
+
+        int DrawRow(System.Collections.Generic.List<Group> groups, int x, int bottom, float alpha)
+        {
+            int gap = (int)Math.Round(ItemGap * scale);
+            foreach (var g in groups) x = DrawGroup(g, x, bottom, alpha, true) + gap;
+            return x;
+        }
+
+        /// Draws the notch's contents into the opaque buffer (the header row, and the detail's
+        /// cards below it while open), then copies what lies inside the solid notch into the
+        /// window surface.
+        void DrawContent(float x0, float w, float h, float rt, float rb, float alpha, float dq)
+        {
+            float s = scale;
+            int left = (int)Math.Ceiling(x0 + rt + rb);
+            int right = (int)Math.Floor(x0 + w - rt - rb);
+            int bottom = (int)Math.Floor(Math.Min(h, NotchH * s)); // the header row
+            if (right - left < 4 || bottom < 4) return;
+
+            cg.Clear(Color.Black);
+            UpdateLayout();
+            int center = (int)Math.Round(canvasW / 2f);
+
+            // The usual header, crossfading with a live activity when one is on screen.
+            float header = alpha * (1 - activityMix);
+            if (header > 0.01f)
+            {
+                foreach (var pair in groupX)
+                {
+                    if (lift > 0 && pair.Key == dragGroup) continue;
+                    DrawGroup(pair.Key, center + (int)Math.Round(pair.Value), bottom, header, true);
+                }
+                if (Shows(Item.Clock))
+                    PutText(DateTime.Now.ToString("HH:mm", English), fontTime, 255, header, center, bottom, 0, true);
+            }
+            DrawActivity(left, right, bottom, alpha * activityMix);
+
+            if (lift > 0 && groupW.ContainsKey(dragGroup))
+            {
+                // The lifted group: on a grey pill, following the pointer.
+                int gx = center + (int)Math.Round(dragging ? dragX : groupX[dragGroup]);
+                // Kept inside the drawable area, so its ends stay round even while it settles at
+                // an edge slot after a drop.
+                inkRight = int.MinValue;
+                DrawGroup(dragGroup, gx, bottom, alpha, false); // where its last character ends
+                float pillLeft = Math.Max(gx - PillPadX * s, left + 1);
+                float pillRight = Math.Min(inkRight + PillPadX * s, right - 1);
+                var pill = new RectangleF(pillLeft, PillPadY * s, pillRight - pillLeft, bottom - 2 * PillPadY * s);
+                using (var brush = new SolidBrush(Gray((int)(46 * lift), alpha)))
+                using (var path = RoundRect(pill, pill.Height / 2))
+                    cg.FillPath(brush, path);
+                DrawGroup(dragGroup, gx, bottom, alpha, true);
+            }
+
+            // The cards fade in once the detail is mostly open.
+            float cards = alpha * Clamp01((dq - 0.35f) / 0.65f);
+            if (cards > 0) DrawDetail(x0, w, h, rt, cards);
+
+            // Copy into the window surface with full alpha (it's solid black notch underneath),
+            // row by row between the straight sides, narrowing through the bottom corners.
+            cg.Flush(FlushIntention.Sync);
+            Native.GdiFlush();
+            float cornerTop = h - rb;
+            for (int y = 0; y < (int)Math.Floor(h); y++)
+            {
+                float inset = 0;
+                if (y + 1 > cornerTop)
+                {
+                    float dy = y + 1 - cornerTop;
+                    if (dy >= rb) continue;
+                    inset = rb - (float)Math.Sqrt(rb * rb - dy * dy);
+                }
+                int from = Math.Max(0, (int)Math.Ceiling(x0 + rt + inset));
+                int to = Math.Min(canvasW, (int)Math.Floor(x0 + w - rt - inset));
+                int width = to - from;
+                if (width <= 0) continue;
+                long offset = ((long)y * canvasW + from) * 4;
+                Marshal.Copy(new IntPtr(contentBits.ToInt64() + offset), row, 0, width);
+                for (int i = 0; i < width; i++) row[i] |= unchecked((int)0xFF000000);
+                Marshal.Copy(row, 0, new IntPtr(dibBits.ToInt64() + offset), width);
+            }
+        }
+
+        // MARK: Dragging
+
+        /// The group under a point in window coordinates (with half a gap of slack either side).
+        bool HitGroup(Point point, out Group hit)
+        {
+            hit = Group.Cpu;
+            if (point.Y < 0 || point.Y > NotchH * scale) return false;
+            float rel = point.X - canvasW / 2f, slack = ItemGap * scale / 2;
+            foreach (var pair in groupX)
+            {
+                int w;
+                if (!groupW.TryGetValue(pair.Key, out w)) continue;
+                if (rel >= pair.Value - slack && rel <= pair.Value + w + slack) { hit = pair.Key; return true; }
+            }
+            return false;
+        }
+
+        void OnPress(MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || target < 0.5 || p < 0.9 || dTarget > 0.5 || dp > 0.05) return;
+            Group g;
+            if (!HitGroup(e.Location, out g)) return;
+            pressing = true;
+            pressPoint = lastPointer = e.Location;
+            pressTime = Now;
+            pressGroup = g;
+            grabOffset = e.X - canvasW / 2f - groupX[g];
+            Program.Log("drag: pressed " + g + " at " + e.Location);
+        }
+
+        void OnPointerMove(MouseEventArgs e)
+        {
+            lastPointer = e.Location;
+            if (pressing && !dragging
+                && (Math.Abs(e.X - pressPoint.X) > PressSlop || Math.Abs(e.Y - pressPoint.Y) > PressSlop))
+            {
+                pressing = false; // moved before the long press: not a drag
+                Program.Log("drag: press cancelled, pointer moved to " + e.Location);
+            }
+            if (dragging) MoveDrag(e.X);
+        }
+
+        void OnRelease(MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            pressing = false;
+            if (dragging) EndDrag();
+        }
+
+        void BeginDrag()
+        {
+            pressing = false;
+            dragging = true;
+            dragGroup = pressGroup;
+            if (order == null) order = CurrentOrder();
+            dragOrder = new System.Collections.Generic.List<int>(order);
+            dragX = groupX[dragGroup];
+            Capture = true;
+            MoveDrag(lastPointer.X);
+            Program.Log("drag: lifted " + dragGroup);
+        }
+
+        /// Follows the pointer and works out where the group would drop: before the first other
+        /// shown item (the clock counts, at the center) whose middle is right of the group's.
+        void MoveDrag(int pointerX)
+        {
+            float s = scale;
+            float half = notchW * s / 2;
+            int w = groupW.ContainsKey(dragGroup) ? groupW[dragGroup] : GroupWidth(dragGroup);
+            // The group may go as far as its pill still fits inside the drawable area (which
+            // ends where the notch's bottom corners start to round).
+            float reach = (NotchTop + NotchBottom + PillPadX) * s + 1;
+            dragX = Clamp(pointerX - canvasW / 2f - grabOffset, -half + reach, Math.Max(-half + reach, half - reach - w));
+            float middle = dragX + w / 2f;
+
+            var seq = new System.Collections.Generic.List<int>(order);
+            seq.Remove((int)dragGroup);
+            int insertAt = seq.Count;
+            for (int i = 0; i < seq.Count; i++)
+            {
+                float c;
+                if (seq[i] == ClockSlot)
+                {
+                    if (!Shows(Item.Clock)) continue;
+                    c = 0;
+                }
+                else
+                {
+                    var g = (Group)seq[i];
+                    float gx;
+                    if (!Shows(g) || !groupX.TryGetValue(g, out gx)) continue;
+                    c = gx + groupW[g] / 2f;
+                }
+                if (c > middle) { insertAt = i; break; }
+            }
+            seq.Insert(insertAt, (int)dragGroup);
+
+            if (!SameOrder(seq, dragOrder))
+            {
+                dragOrder = seq;
+                UpdateTargetWidth(); // the sides may rebalance
+            }
+            StartAnimation();
+        }
+
+        void EndDrag()
+        {
+            dragging = false;
+            Capture = false;
+            order = dragOrder;
+            dragOrder = null;
+            groupX[dragGroup] = dragX; // glide from where it was dropped into its slot
+            Settings.Set("order", SerializeOrder(order));
+            Program.Log("drag: dropped " + dragGroup + ", order " + SerializeOrder(order));
+            UpdateTargetWidth();
+            StartAnimation();
+        }
+
+        /// The arrangement on screen as an explicit order: left side, clock, right side, then
+        /// any hidden groups (in their default order).
+        System.Collections.Generic.List<int> CurrentOrder()
+        {
+            System.Collections.Generic.List<Group> left, right;
+            Arrange(out left, out right);
+            var result = new System.Collections.Generic.List<int>();
+            foreach (var g in left) result.Add((int)g);
+            result.Add(ClockSlot);
+            foreach (var g in right) result.Add((int)g);
+            foreach (var g in GroupOrder) if (!result.Contains((int)g)) result.Add((int)g);
+            return result;
+        }
+
+        internal void SetMeterStyle(MeterStyle style)
+        {
+            meterStyle = style;
+            Settings.Set("meter", style.ToString());
+            UpdateTargetWidth(); // rings are narrower than bars
+            StartAnimation();
+        }
+
+        internal void ResetArrangement()
+        {
+            order = null;
+            Settings.Set("order", "");
+            UpdateTargetWidth();
+            StartAnimation();
+        }
+
+        static bool SameOrder(System.Collections.Generic.List<int> a, System.Collections.Generic.List<int> b)
+        {
+            if (a == null || b == null || a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        static string SerializeOrder(System.Collections.Generic.List<int> slots)
+        {
+            var names = new System.Collections.Generic.List<string>();
+            foreach (int slot in slots) names.Add(slot == ClockSlot ? "Clock" : ((Group)slot).ToString());
+            return string.Join(",", names.ToArray());
+        }
+
+        /// "Cpu,Ram,Clock,Gpu,..." from settings.ini; groups it doesn't mention go at the end.
+        static System.Collections.Generic.List<int> ParseOrder(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            var result = new System.Collections.Generic.List<int>();
+            foreach (var part in text.Split(','))
+            {
+                string name = part.Trim();
+                Group g;
+                if (name == "Clock") { if (!result.Contains(ClockSlot)) result.Add(ClockSlot); }
+                else if (Enum.TryParse(name, out g) && !result.Contains((int)g)) result.Add((int)g);
+            }
+            if (!result.Contains(ClockSlot)) result.Insert(result.Count / 2, ClockSlot);
+            foreach (var g in GroupOrder) if (!result.Contains((int)g)) result.Add((int)g);
+            return result;
+        }
+
+        /// One group, left to right from x: a grey label, then each shown value in a fixed-width
+        /// slot (usage gets a thin meter first). Returns where it ends. With draw false it only
+        /// measures, and the result is the same.
+        int DrawGroup(Group group, int x, int bottom, float alpha, bool draw)
+        {
+            float s = scale;
+            bool first = true;
+            switch (group)
+            {
+                case Group.Cpu:
+                    x = Head("CPU", x, bottom, alpha, draw);
+                    if (Shows(Item.Cpu)) { x = Next(x, ref first); x = Meter(x, bottom, cpu, alpha, draw); x = Slot(Percent(cpu), "88%", x, bottom, alpha, draw); }
+                    if (Shows(Item.CpuTemp)) { x = Next(x, ref first); x = Slot(Celsius(sensors.CpuTemp), "88\u00B0C", x, bottom, alpha, draw); }
+                    if (Shows(Item.CpuClock)) { x = Next(x, ref first); x = Slot(Gigahertz(sensors.CpuClockMHz), "8.88 GHz", x, bottom, alpha, draw); }
+                    if (Shows(Item.CpuPower)) { x = Next(x, ref first); x = Slot(Watts(sensors.CpuPowerW), "88 W", x, bottom, alpha, draw); }
+                    return x;
+
+                case Group.Ram:
+                    x = Head("RAM", x, bottom, alpha, draw);
+                    x = Meter(x, bottom, mem, alpha, draw);
+                    return Slot(Percent(mem), "88%", x, bottom, alpha, draw);
+
+                case Group.Gpu:
+                    x = Head("GPU", x, bottom, alpha, draw);
+                    if (Shows(Item.Gpu)) { x = Next(x, ref first); x = Meter(x, bottom, Nan0(sensors.GpuUsage), alpha, draw); x = Slot(Percent(sensors.GpuUsage), "88%", x, bottom, alpha, draw); }
+                    if (Shows(Item.GpuTemp)) { x = Next(x, ref first); x = Slot(Celsius(sensors.GpuTemp), "88\u00B0C", x, bottom, alpha, draw); }
+                    if (Shows(Item.GpuClock)) { x = Next(x, ref first); x = Slot(Megahertz(sensors.GpuClockMHz), "8888 MHz", x, bottom, alpha, draw); }
+                    if (Shows(Item.GpuPower)) { x = Next(x, ref first); x = Slot(Watts(sensors.GpuPowerW), "88 W", x, bottom, alpha, draw); }
+                    if (Shows(Item.GpuFan))
+                    {
+                        x = Next(x, ref first);
+                        x = PutText("fan", fontLabel, 140, alpha, x, bottom, -1, draw) + (int)Math.Round(4 * s);
+                        x = Slot(Percent(sensors.GpuFan), "88%", x, bottom, alpha, draw);
+                    }
+                    return x;
+
+                case Group.Fps:
+                    x = Head("FPS", x, bottom, alpha, draw);
+                    if (Shows(Item.Fps)) { x = Next(x, ref first); x = Slot(Whole(fps), "888", x, bottom, alpha, draw); }
+                    if (Shows(Item.FpsLow))
+                    {
+                        x = Next(x, ref first);
+                        x = PutText("1% low", fontLabel, 140, alpha, x, bottom, -1, draw) + (int)Math.Round(4 * s);
+                        x = Slot(Whole(fpsLow), "888", x, bottom, alpha, draw);
+                    }
+                    return x;
+
+                case Group.Network:
+                {
+                    int between = (int)Math.Round(10 * s);
+                    x = Slot(Rate(netDown), "888 KB/s", x, bottom, alpha, draw, prefix: "↓") + between;
+                    return Slot(Rate(netUp), "888 KB/s", x, bottom, alpha, draw, prefix: "↑");
+                }
+
+                case Group.Date:
+                    // Measured with a long sample so the width doesn't change from day to day.
+                    return Slot(DateTime.Now.ToString("ddd, MMM d", English), "Wed, Sep 30", x, bottom, alpha, draw, fontDate, 165);
+
+                default:
+                    return Battery(x, bottom, alpha, draw);
+            }
+        }
+
+        int Head(string label, int x, int bottom, float alpha, bool draw)
+        {
+            return PutText(label, fontLabel, 140, alpha, x, bottom, -1, draw) + (int)Math.Round(8 * scale);
+        }
+
+        int Next(int x, ref bool first)
+        {
+            if (!first) x += (int)Math.Round(ValueGap * scale);
+            first = false;
+            return x;
+        }
+
+        /// Text right after x (after prefix, a grey mark such as a network arrow), in a slot as
+        /// wide as sample, a typical value ("88%"), so the layout doesn't shift as digits
+        /// change; a rare wider value runs a little into the gap after it. Returns the slot's end.
+        int Slot(string text, string sample, int x, int bottom, float alpha, bool draw,
+            IntPtr font = default(IntPtr), int brightness = 255, string prefix = null)
+        {
+            if (font == IntPtr.Zero) font = fontValue;
+            if (prefix != null) x = PutText(prefix, fontLabel, 140, alpha, x, bottom, -1, draw) + (int)Math.Round(3 * scale);
+            PutText(text, font, brightness, alpha, x, bottom, -1, draw);
+            return x + Measure(sample, font);
+        }
+
+        /// How meters look: thin bars, or rings (the first version's look).
+        internal enum MeterStyle { Bar, Ring }
+        MeterStyle meterStyle = MeterStyle.Bar;
+
+        /// A usage meter, then a little room for the value after it.
+        int Meter(int x, int bottom, double value, float alpha, bool draw)
+        {
+            float s = scale;
+            if (meterStyle == MeterStyle.Ring)
+            {
+                int d = (int)Math.Round(15 * s);
+                if (draw)
+                {
+                    float stroke = 2.4f * s;
+                    var ring = new RectangleF(x + stroke / 2, (bottom - d) / 2f + stroke / 2, d - stroke, d - stroke);
+                    using (var track = new Pen(Gray(55, alpha), stroke))
+                        cg.DrawEllipse(track, ring);
+                    if (value > 0.005)
+                    {
+                        using (var pen = new Pen(Dim(RingColor(value), alpha), stroke))
+                        {
+                            pen.StartCap = LineCap.Round;
+                            pen.EndCap = LineCap.Round;
+                            cg.DrawArc(pen, ring, -90, (float)(360 * Math.Min(value, 1)));
+                        }
+                    }
+                }
+                Ink(x + d);
+                return x + d + (int)Math.Round(7 * s);
+            }
+
+            int mw = (int)Math.Round(MeterW * s);
+            Ink(x + mw);
+            if (draw)
+            {
+                int mh = Math.Max(2, (int)Math.Round(MeterH * s));
+                int my = (bottom - mh) / 2;
+                float radius = mh / 2f;
+                using (var track = new SolidBrush(Gray(52, alpha)))
+                using (var path = RoundRect(new RectangleF(x, my, mw, mh), radius))
+                    cg.FillPath(track, path);
+                float fill = (float)(mw * Math.Max(0, Math.Min(1, value)));
+                if (fill >= 1)
+                {
+                    using (var brush = new SolidBrush(Dim(LevelColor(value), alpha)))
+                    using (var path = RoundRect(new RectangleF(x, my, Math.Max(fill, mh), mh), radius))
+                        cg.FillPath(brush, path);
+                }
+            }
+            return x + mw + (int)Math.Round(8 * s);
+        }
+
+        /// Battery: a 1-pixel outline with a nub, filled to the charge, then the percentage.
+        int Battery(int x, int bottom, float alpha, bool draw)
+        {
+            float s = scale;
+            int bw = (int)Math.Round(22 * s), bh = (int)Math.Round(11 * s);
+            int nubW = Math.Max(2, (int)Math.Round(1.6 * s)), nubH = (int)Math.Round(bh * 0.4);
+            int bx = x, by = (bottom - bh) / 2;
+            if (draw)
+            {
+                using (var pen = new Pen(Gray(150, alpha), 1f))
+                using (var body = RoundRect(new RectangleF(bx + 0.5f, by + 0.5f, bw - 1, bh - 1), 2.5f * s))
+                    cg.DrawPath(pen, body);
+                using (var nub = new SolidBrush(Gray(150, alpha)))
+                    cg.FillRectangle(nub, bx + bw + 1, by + (bh - nubH) / 2, nubW, nubH);
+
+                Color level = charging ? Color.FromArgb(48, 209, 88) : battery <= 20 ? Color.FromArgb(255, 69, 58) : Color.FromArgb(235, 235, 235);
+                int inset = 2;
+                int fw = Math.Max(1, (int)Math.Round((bw - 2 * inset) * battery / 100.0));
+                using (var brush = new SolidBrush(Dim(level, alpha)))
+                using (var bar = RoundRect(new RectangleF(bx + inset, by + inset, fw, bh - 2 * inset), 1.2f * s))
+                    cg.FillPath(brush, bar);
+            }
+            x = bx + bw + 1 + nubW + (int)Math.Round(7 * s);
+            return Slot(battery.ToString(English) + "%", "100%", x, bottom, alpha, draw);
+        }
+
+        // Value formatting; NaN (not available) shows as a dash.
+        const string Dash = "—";
+        static double Nan0(float value) { return float.IsNaN(value) ? 0 : value; }
+        static string Percent(double fraction) { return double.IsNaN(fraction) ? Dash : Math.Round(fraction * 100).ToString(English) + "%"; }
+        static string Celsius(float value) { return float.IsNaN(value) ? Dash : Math.Round(value).ToString(English) + "°C"; }
+        static string Gigahertz(float mhz) { return float.IsNaN(mhz) ? Dash : (mhz / 1000).ToString("0.00", English) + " GHz"; }
+        static string Megahertz(float mhz) { return float.IsNaN(mhz) ? Dash : Math.Round(mhz).ToString(English) + " MHz"; }
+        static string Watts(float value) { return float.IsNaN(value) ? Dash : (value < 10 ? value.ToString("0.0", English) : Math.Round(value).ToString(English)) + " W"; }
+        static string Whole(float value) { return float.IsNaN(value) ? Dash : Math.Round(value).ToString(English); }
+
+        static string Rate(double bytesPerSecond)
+        {
+            double kb = bytesPerSecond / 1024;
+            if (kb < 1) return "0 KB/s";
+            if (kb < 1000) return kb.ToString("0", English) + " KB/s";
+            double mb = kb / 1024;
+            if (mb < 10) return mb.ToString("0.0", English) + " MB/s";
+            if (mb < 1000) return mb.ToString("0", English) + " MB/s";
+            return (mb / 1024).ToString("0.0", English) + " GB/s";
+        }
+
+        /// Draws text with GDI ClearType, vertically centered in [0, bottom); with draw false it
+        /// only measures. align: -1 starts at x, 0 centers on x, 1 ends at x. Returns the end
+        /// (or the start, if right-aligned).
+        int PutText(string text, IntPtr font, int brightness, float alpha, int x, int bottom, int align, bool draw, int top = 0)
+        {
+            int width = Measure(text, font);
+            int start = align < 0 ? x : align > 0 ? x - width : x - width / 2;
+            Ink(start + width);
+            if (draw)
+            {
+                cg.Flush(FlushIntention.Sync);
+                IntPtr old = Native.SelectObject(contentDc, font);
+                int v = (int)(brightness * alpha);
+                Native.SetTextColor(contentDc, v | v << 8 | v << 16);
+                var rect = new Native.RECT { Left = start, Top = top, Right = start + width + 2, Bottom = bottom };
+                Native.DrawText(contentDc, text, -1, ref rect, 0x20 | 0x4 | 0x800 | 0x100); // SINGLELINE | VCENTER | NOPREFIX | NOCLIP
+                Native.SelectObject(contentDc, old);
+                Native.GdiFlush();
+            }
+            return align > 0 ? start : start + width;
+        }
+
+        /// The right edge of what was actually drawn (or would be), as opposed to the end of
+        /// the slots: the lifted group's pill fits this, so its padding is even on both sides.
+        int inkRight = int.MinValue;
+        void Ink(int right) { if (right > inkRight) inkRight = right; }
+
+        /// The first version's ring colors: green, then yellow from 60%, red from 85%.
+        static Color RingColor(double value)
+        {
+            if (value >= 0.85) return Color.FromArgb(255, 69, 58);
+            if (value >= 0.6) return Color.FromArgb(255, 214, 10);
+            return Color.FromArgb(48, 209, 88);
+        }
+
+        int Measure(string text, IntPtr font)
+        {
+            IntPtr old = Native.SelectObject(measureDc, font);
+            Native.SIZE size;
+            Native.GetTextExtentPoint32(measureDc, text, text.Length, out size);
+            Native.SelectObject(measureDc, old);
+            return size.CX;
+        }
+
+        static Color Gray(int value, float alpha)
+        {
+            int c = (int)(value * alpha);
+            return Color.FromArgb(255, c, c, c);
+        }
+
+        /// Fading on a black background is just darkening.
+        static Color Dim(Color color, float alpha)
+        {
+            return Color.FromArgb(255, (int)(color.R * alpha), (int)(color.G * alpha), (int)(color.B * alpha));
+        }
+
+        static GraphicsPath RoundRect(RectangleF r, float radius)
+        {
+            float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+            var path = new GraphicsPath();
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        /// Monochrome meters; color only when it means something.
+        static Color LevelColor(double value)
+        {
+            if (value >= 0.85) return Color.FromArgb(255, 69, 58);
+            if (value >= 0.6) return Color.FromArgb(255, 196, 0);
+            return Color.FromArgb(235, 235, 235);
+        }
+
+        void Push()
+        {
+            var size = new Native.SIZE(canvasW, canvasH);
+            var src = new Native.POINT(0, 0);
+            var dst = new Native.POINT(origin.X, origin.Y);
+            var blend = new Native.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
+            Native.UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
+        }
+
+        // MARK: Menu
+
+        void BuildMenu()
+        {
+            bumpItem = new ToolStripMenuItem("Bump: opens on hover (default)", null, delegate { SetMode(NotchMode.AlwaysBump, true); Evaluate(); });
+            autoItem = new ToolStripMenuItem("Auto: notch on the desktop, bump over windows", null, delegate { SetMode(NotchMode.Auto, true); Evaluate(); });
+            notchItem = new ToolStripMenuItem("Always show the notch", null, delegate { SetMode(NotchMode.AlwaysNotch, true); Evaluate(); });
+            menu.Items.Add(bumpItem);
+            menu.Items.Add(autoItem);
+            menu.Items.Add(notchItem);
+            menu.Items.Add(new ToolStripSeparator());
+            showMenu = SubMenu("Show");
+
+            var cpuMenu = SubMenu("CPU");
+            AddShowItem(cpuMenu, Item.Cpu, "Usage");
+            AddShowItem(cpuMenu, Item.CpuTemp, "Temperature");
+            AddShowItem(cpuMenu, Item.CpuClock, "Clock speed");
+            AddShowItem(cpuMenu, Item.CpuPower, "Power");
+            showMenu.DropDownItems.Add(cpuMenu);
+
+            var gpuMenu = SubMenu("GPU");
+            AddShowItem(gpuMenu, Item.Gpu, "Usage");
+            AddShowItem(gpuMenu, Item.GpuTemp, "Temperature");
+            AddShowItem(gpuMenu, Item.GpuClock, "Clock speed");
+            AddShowItem(gpuMenu, Item.GpuPower, "Power");
+            AddShowItem(gpuMenu, Item.GpuFan, "Fan speed");
+            showMenu.DropDownItems.Add(gpuMenu);
+
+            var fpsMenu = SubMenu("FPS");
+            AddShowItem(fpsMenu, Item.Fps, "Frame rate");
+            AddShowItem(fpsMenu, Item.FpsLow, "1% low");
+            showMenu.DropDownItems.Add(fpsMenu);
+
+            showMenu.DropDownItems.Add(new ToolStripSeparator());
+            AddShowItem(showMenu, Item.Ram, "RAM");
+            AddShowItem(showMenu, Item.Network, "Network speed");
+            AddShowItem(showMenu, Item.Clock, "Clock");
+            AddShowItem(showMenu, Item.Date, "Date");
+            AddShowItem(showMenu, Item.Battery, "Battery");
+            showMenu.DropDownItems.Add(new ToolStripSeparator());
+            var meters = SubMenu("Meters");
+            var barItem = new ToolStripMenuItem("Bar");
+            var ringItem = new ToolStripMenuItem("Ring");
+            barItem.Click += delegate { SetMeterStyle(MeterStyle.Bar); };
+            ringItem.Click += delegate { SetMeterStyle(MeterStyle.Ring); };
+            meters.DropDownOpening += delegate
+            {
+                barItem.Checked = meterStyle == MeterStyle.Bar;
+                ringItem.Checked = meterStyle == MeterStyle.Ring;
+            };
+            meters.DropDownItems.Add(barItem);
+            meters.DropDownItems.Add(ringItem);
+            showMenu.DropDownItems.Add(meters);
+            var reset = new ToolStripMenuItem("Reset arrangement", null, delegate { ResetArrangement(); });
+            showMenu.DropDownOpening += delegate { reset.Enabled = order != null; };
+            showMenu.DropDownItems.Add(reset);
+            showMenu.DropDownItems.Add(new ToolStripMenuItem("Tip: long-press a group to move it") { Enabled = false });
+            menu.Items.Add(showMenu);
+            displayMenu = new ToolStripMenuItem("Display");
+            menu.Items.Add(displayMenu);
+            menu.Items.Add(new ToolStripSeparator());
+            var autostartItem = new ToolStripMenuItem("Launch at login", null, delegate { SetAutostart(!Autostart.IsOn); });
+            menu.Opening += delegate { autostartItem.Checked = Autostart.IsOn; };
+            menu.Items.Add(autostartItem);
+            menu.Items.Add(new ToolStripMenuItem("Settings\u2026", null, delegate { OpenSettings(null); }));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("Quit WinNotch", null, delegate { Application.Exit(); }));
+            RefreshDisplayMenu();
+            SetMode(Program.StartMode ?? SavedMode(), false);
+        }
+
+        /// A submenu that stays open while items in it are ticked, so several can be changed in
+        /// one go.
+        static ToolStripMenuItem SubMenu(string label)
+        {
+            var item = new ToolStripMenuItem(label);
+            item.DropDown.Closing += delegate(object s, ToolStripDropDownClosingEventArgs e)
+            {
+                if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true;
+            };
+            return item;
+        }
+
+        /// A tickable item, refreshed each time its list opens (the settings window can change
+        /// things too). Items this PC can't show are greyed out with the reason, except that a
+        /// ticked one can still be unticked.
+        void AddShowItem(ToolStripMenuItem parent, Item item, string label)
+        {
+            var entry = new ToolStripMenuItem(label);
+            entry.Click += delegate
+            {
+                ToggleItem(item);
+                entry.Checked = Shows(item);
+            };
+            parent.DropDownOpening += delegate
+            {
+                string reason = Unavailable(item);
+                entry.Checked = Shows(item);
+                entry.Enabled = reason == null || Shows(item);
+                entry.ToolTipText = reason;
+                entry.Text = reason == null ? label : label + "  (" + reason + ")";
+            };
+            parent.DropDownItems.Add(entry);
+        }
+
+        /// Why this PC can't show an item, or null if it can (as far as is known yet).
+        internal string Unavailable(Item item)
+        {
+            string noGpu = sensors.GpuMissing ? "No NVIDIA GPU found" : null;
+            switch (item)
+            {
+                case Item.CpuTemp: return sensors.CpuTempMissing ? "No temperature sensor found" : null;
+                case Item.CpuClock: return sensors.CpuClockMissing ? "Not available on this PC" : null;
+                case Item.CpuPower: return sensors.CpuPowerMissing ? "No CPU power meter found" : null;
+                case Item.Gpu:
+                case Item.GpuTemp:
+                case Item.GpuClock:
+                case Item.GpuPower: return noGpu;
+                case Item.GpuFan: return noGpu ?? (sensors.GpuFanMissing ? "This GPU doesn't report a fan speed" : null);
+                case Item.Fps:
+                case Item.FpsLow: return frames.Error;
+                case Item.Battery: return battery < 0 ? "No battery found" : null;
+                default: return null;
+            }
+        }
+        /// The mode the user last picked; the bump until they pick something.
+        static NotchMode SavedMode()
+        {
+            NotchMode saved;
+            return Enum.TryParse(Settings.Get("mode"), out saved) ? saved : NotchMode.AlwaysBump;
+        }
+
+        /// One entry per connected display, numbered like Windows Settings ("\\.\DISPLAY2" → 2).
+        void RefreshDisplayMenu()
+        {
+            displayMenu.DropDownItems.Clear();
+            var screens = Screen.AllScreens;
+            Array.Sort(screens, (a, b) => DisplayNumber(a).CompareTo(DisplayNumber(b)));
+            string current = TargetScreen().DeviceName;
+            foreach (var sc in screens)
+            {
+                string name = sc.DeviceName;
+                string text = "Display " + DisplayNumber(sc) + "   " + sc.Bounds.Width + " × " + sc.Bounds.Height + (sc.Primary ? "   (primary)" : "");
+                var item = new ToolStripMenuItem(text, null, delegate { MoveToDisplay(name, true); });
+                item.Checked = name == current;
+                displayMenu.DropDownItems.Add(item);
+            }
+            displayMenu.Enabled = screens.Length > 1;
+        }
+
+        internal static int DisplayNumber(Screen screen)
+        {
+            string digits = "";
+            foreach (char ch in screen.DeviceName)
+                if (char.IsDigit(ch)) digits += ch;
+            int number;
+            return int.TryParse(digits, out number) ? number : 0;
+        }
+
+        /// Saves the notch as drawn (shadow included, nothing behind it) and exits.
+        void SaveSnapshot(string path)
+        {
+            Render();
+            float s = scale;
+            int w = (int)Math.Ceiling((notchW + (detailWTarget - headerWTarget) * (float)dp) * s);
+            int h = (int)Math.Ceiling((NotchH + DetailH * (float)dp) * s);
+            int pad = (int)(ShadowPad * s);
+            var area = Rectangle.Intersect(new Rectangle((canvasW - w) / 2 - pad, 0, w + 2 * pad, h + pad),
+                new Rectangle(0, 0, canvasW, canvasH));
+            using (var image = surface.Clone(area, PixelFormat.Format32bppArgb))
+                image.Save(path, ImageFormat.Png);
+            Program.Log("snapshot: " + path + " " + area.Size);
+            Application.Exit();
+        }
+
+        // MARK: For the settings window
+
+        SettingsWindow settingsWindow;
+
+        internal void OpenSettings(string page)
+        {
+            if (settingsWindow == null || settingsWindow.IsDisposed) settingsWindow = new SettingsWindow(this);
+            if (page != null) settingsWindow.ShowPage(page);
+            settingsWindow.Show();
+            if (settingsWindow.WindowState == FormWindowState.Minimized) settingsWindow.WindowState = FormWindowState.Normal;
+            // Windows won't let a background app take the foreground, but it may reorder its
+            // own windows: a moment as topmost puts the window in front of whatever is there.
+            settingsWindow.TopMost = true;
+            settingsWindow.TopMost = false;
+            settingsWindow.Activate();
+        }
+
+        internal NotchMode Mode { get { return mode; } }
+        internal void ChooseMode(NotchMode value) { SetMode(value, true); Evaluate(); }
+        internal string CurrentDisplay { get { return TargetScreen().DeviceName; } }
+        internal void ChooseDisplay(string deviceName) { MoveToDisplay(deviceName, true); }
+        internal MeterStyle Meters { get { return meterStyle; } }
+        internal bool Arranged { get { return order != null; } }
+
+        void SetMode(NotchMode value, bool remember)
+        {
+            mode = value;
+            if (remember) Settings.Set("mode", value.ToString());
+            autoItem.Checked = value == NotchMode.Auto;
+            notchItem.Checked = value == NotchMode.AlwaysNotch;
+            bumpItem.Checked = value == NotchMode.AlwaysBump;
+            hovering = false;
+        }
+
+        // MARK: Helpers
+
+        static float Lerp(float a, float b, float t) { return a + (b - a) * t; }
+        static float Clamp(float v, float lo, float hi) { return Math.Max(lo, Math.Min(hi, v)); }
+        static float Clamp01(float v) { return Math.Max(0f, Math.Min(1f, v)); }
+        static double Clamp01(double v) { return Math.Max(0.0, Math.Min(1.0, v)); }
+    }
+
+    static class Native
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT { public int X, Y; public POINT(int x, int y) { X = x; Y = y; } }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SIZE { public int CX, CY; public SIZE(int cx, int cy) { CX = cx; CY = cy; } }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        public struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BITMAPINFOHEADER
+        {
+            public uint biSize;
+            public int biWidth, biHeight;
+            public ushort biPlanes, biBitCount;
+            public uint biCompression, biSizeImage;
+            public int biXPelsPerMeter, biYPelsPerMeter;
+            public uint biClrUsed, biClrImportant;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MEMORYSTATUSEX
+        {
+            public uint dwLength, dwMemoryLoad;
+            public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SYSTEM_POWER_STATUS
+        {
+            public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag;
+            public int BatteryLifeTime, BatteryFullLifeTime;
+        }
+
+        public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+        public delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
+
+        [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+        [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+        [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT dst, ref SIZE size, IntPtr hdcSrc, ref POINT src, int key, ref BLENDFUNCTION blend, int flags);
+        [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+        [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER info, uint usage, out IntPtr bits, IntPtr section, uint offset);
+        [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFontW")]
+        public static extern IntPtr CreateFont(int height, int width, int escapement, int orientation, int weight,
+            uint italic, uint underline, uint strikeOut, uint charSet, uint outPrecision, uint clipPrecision,
+            uint quality, uint pitchAndFamily, string face);
+        [DllImport("gdi32.dll")] public static extern int SetTextColor(IntPtr hdc, int color);
+        [DllImport("gdi32.dll")] public static extern int SetBkMode(IntPtr hdc, int mode);
+        [DllImport("gdi32.dll")] public static extern bool GdiFlush();
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetTextExtentPoint32W")]
+        public static extern bool GetTextExtentPoint32(IntPtr hdc, string text, int length, out SIZE size);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "DrawTextW")]
+        public static extern int DrawText(IntPtr hdc, string text, int length, ref RECT rect, uint format);
+        [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hwnd, int index);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder name, int max);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+        [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT value, int size);
+        [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+        [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")]
+        public static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventProc callback, uint pid, uint thread, uint flags);
+        [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
+        [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
+        [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+        [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+/// PROCESSENTRY32W (568 bytes on x64) without its 260-character name, which isn't needed:
+        /// leaving it out keeps the struct blittable, so a snapshot of every process copies
+        /// raw memory instead of building hundreds of strings.
+        [StructLayout(LayoutKind.Sequential, Size = 568)]
+        public struct PROCESSENTRY32
+        {
+            public uint dwSize, cntUsage, th32ProcessID;
+            public IntPtr th32DefaultHeapID;
+            public uint th32ModuleID, cntThreads, th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+        [DllImport("kernel32.dll", EntryPoint = "Process32FirstW")] public static extern bool Process32First(IntPtr snapshot, ref PROCESSENTRY32 entry);
+        [DllImport("kernel32.dll", EntryPoint = "Process32NextW")] public static extern bool Process32Next(IntPtr snapshot, ref PROCESSENTRY32 entry);
+        [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll")] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+        [DllImport("kernel32.dll")] public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX status);
+        [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+    }
+}

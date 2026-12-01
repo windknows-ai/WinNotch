@@ -1,0 +1,419 @@
+// The settings window: everything the right-click menu offers, plus what doesn't fit a menu
+// (the shortcut). Dark, sized for the display's scale, and live: every change applies at once
+// and is saved to settings.ini. It re-reads the notch's state whenever it's activated, so
+// changes made from the menu meanwhile show up.
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace WinNotch
+{
+    sealed class SettingsWindow : Form
+    {
+        static readonly Color Back = Color.FromArgb(32, 32, 32);
+        static readonly Color Side = Color.FromArgb(24, 24, 24);
+        static readonly Color Field = Color.FromArgb(48, 48, 48);
+        static readonly Color Edge = Color.FromArgb(78, 78, 78);
+        static readonly Color Muted = Color.FromArgb(160, 160, 160);
+        static readonly Color Accent = Color.FromArgb(70, 155, 255);
+
+        readonly NotchWindow notch;
+        readonly float s;
+        readonly Dictionary<string, Panel> pages = new Dictionary<string, Panel>();
+        readonly Dictionary<string, Button> tabs = new Dictionary<string, Button>();
+        readonly List<KeyValuePair<Item, CheckBox>> itemBoxes = new List<KeyValuePair<Item, CheckBox>>();
+        readonly Dictionary<Item, string> itemLabels = new Dictionary<Item, string>();
+        readonly ToolTip tips = new ToolTip();
+
+        ComboBox modeBox, displayBox;
+        CheckBox autostartBox;
+        TextBox shortcutBox;
+        Label shortcutNote;
+        RadioButton barRadio, ringRadio;
+        Button resetButton;
+        Screen[] screens = new Screen[0];
+        bool loading, recording;
+
+        public SettingsWindow(NotchWindow notch)
+        {
+            this.notch = notch;
+            s = DeviceDpi / 96f;
+            AutoScaleMode = AutoScaleMode.None;
+            Text = "WinNotch Settings";
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Back;
+            ForeColor = Color.White;
+            Font = new Font("Segoe UI", 9.75f);
+            ClientSize = new Size(S(640), S(500));
+            KeyPreview = true;
+
+            var sidebar = new Panel { Dock = DockStyle.Left, Width = S(160), BackColor = Side };
+            Controls.Add(sidebar);
+            AddTab(sidebar, "general", "General", 0);
+            AddTab(sidebar, "content", "Content", 1);
+
+            BuildGeneral(AddPage("general"));
+            BuildContent(AddPage("content"));
+            ShowPage("general");
+            Reload();
+        }
+
+        int S(float dip) { return (int)Math.Round(dip * s); }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            int dark = 1; // a dark title bar to match (Windows 10 2004+ / 11)
+            Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
+        }
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            Reload();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (recording) notch.PauseShortcut(false);
+            base.OnFormClosed(e);
+        }
+
+        // MARK: Structure
+
+        void AddTab(Panel sidebar, string key, string label, int index)
+        {
+            var tab = new Button
+            {
+                Text = label,
+                TextAlign = ContentAlignment.MiddleLeft,
+                FlatStyle = FlatStyle.Flat,
+                ForeColor = Color.White,
+                BackColor = Side,
+                Bounds = new Rectangle(S(10), S(16) + index * S(40), S(140), S(34)),
+                Padding = new Padding(S(10), 0, 0, 0),
+                Cursor = Cursors.Hand,
+            };
+            tab.FlatAppearance.BorderSize = 0;
+            tab.FlatAppearance.MouseOverBackColor = Color.FromArgb(40, 40, 40);
+            tab.FlatAppearance.MouseDownBackColor = Color.FromArgb(48, 48, 48);
+            tab.Click += delegate { ShowPage(key); };
+            sidebar.Controls.Add(tab);
+            tabs[key] = tab;
+        }
+
+        Panel AddPage(string key)
+        {
+            var page = new Panel { Bounds = new Rectangle(S(160), 0, ClientSize.Width - S(160), ClientSize.Height), BackColor = Back, Visible = false };
+            Controls.Add(page);
+            pages[key] = page;
+            return page;
+        }
+
+        internal void ShowPage(string key)
+        {
+            if (!pages.ContainsKey(key)) key = "general";
+            foreach (var pair in pages) pair.Value.Visible = pair.Key == key;
+            foreach (var pair in tabs) pair.Value.BackColor = pair.Key == key ? Color.FromArgb(52, 52, 52) : Side;
+        }
+
+        // MARK: General
+
+        void BuildGeneral(Panel page)
+        {
+            int y = Heading(page, "General", S(22));
+
+            modeBox = Combo(page, "Mode", ref y);
+            modeBox.Items.AddRange(new object[]
+            {
+                "Bump — opens when you point at it",
+                "Auto — notch on the desktop, bump over windows",
+                "Always show the notch",
+            });
+            modeBox.SelectedIndexChanged += delegate
+            {
+                if (loading) return;
+                var modes = new[] { NotchMode.AlwaysBump, NotchMode.Auto, NotchMode.AlwaysNotch };
+                notch.ChooseMode(modes[modeBox.SelectedIndex]);
+            };
+
+            displayBox = Combo(page, "Display", ref y);
+            displayBox.SelectedIndexChanged += delegate
+            {
+                if (loading || displayBox.SelectedIndex < 0 || displayBox.SelectedIndex >= screens.Length) return;
+                notch.ChooseDisplay(screens[displayBox.SelectedIndex].DeviceName);
+            };
+
+            Label(page, "Shortcut", S(24), y + S(4));
+            shortcutBox = new TextBox
+            {
+                Bounds = new Rectangle(S(120), y, S(200), S(28)),
+                ReadOnly = true,
+                BackColor = Field,
+                ForeColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                TextAlign = HorizontalAlignment.Center,
+                Cursor = Cursors.Hand,
+                ShortcutsEnabled = false,
+            };
+            shortcutBox.Enter += delegate
+            {
+                recording = true;
+                notch.PauseShortcut(true);
+                shortcutBox.Text = "Press keys…";
+                shortcutNote.Text = "Hold Ctrl and/or Alt and press a key. Backspace turns it off.";
+                shortcutNote.ForeColor = Muted;
+            };
+            shortcutBox.Leave += delegate
+            {
+                if (!recording) return;
+                recording = false;
+                notch.PauseShortcut(false);
+                ShowShortcut();
+            };
+            shortcutBox.KeyDown += OnShortcutKey;
+            page.Controls.Add(shortcutBox);
+            var clear = FlatButton(page, "Reset", new Rectangle(S(330), y, S(80), S(28)));
+            clear.Click += delegate
+            {
+                notch.SetShortcut(Shortcut.Default);
+                recording = false;
+                ShowShortcut();
+            };
+            y += S(32);
+            shortcutNote = Label(page, "", S(120), y);
+            shortcutNote.ForeColor = Muted;
+            y += S(48); // room for the note to wrap onto a second line
+
+            autostartBox = Check(page, "Launch WinNotch when you sign in", S(120), y);
+            autostartBox.CheckedChanged += delegate
+            {
+                if (!loading) notch.SetAutostart(autostartBox.Checked);
+            };
+            y += S(44);
+
+            var note = Label(page, "Settings are saved to %APPDATA%\\WinNotch\\settings.ini", S(24), y);
+            note.ForeColor = Muted;
+        }
+
+        void OnShortcutKey(object sender, KeyEventArgs e)
+        {
+            e.SuppressKeyPress = true;
+            e.Handled = true;
+            if (e.KeyCode == Keys.Back || e.KeyCode == Keys.Delete)
+            {
+                notch.SetShortcut(Keys.None);
+                recording = false;
+                ShowShortcut();
+                return;
+            }
+            Keys keys = e.KeyCode | e.Modifiers;
+            if (!Shortcut.IsValid(keys))
+            {
+                // Still holding modifiers, or a key without Ctrl/Alt: show what's held so far.
+                shortcutBox.Text = ((e.Modifiers & Keys.Control) != 0 ? "Ctrl+" : "")
+                    + ((e.Modifiers & Keys.Alt) != 0 ? "Alt+" : "")
+                    + ((e.Modifiers & Keys.Shift) != 0 ? "Shift+" : "") + "…";
+                return;
+            }
+            notch.SetShortcut(keys); // registers it right away
+            recording = false;
+            ShowShortcut();
+            ActiveControl = null; // done recording
+        }
+
+        void ShowShortcut()
+        {
+            var keys = notch.CurrentShortcut;
+            shortcutBox.Text = Shortcut.Format(keys);
+            if (keys == Keys.None)
+            {
+                shortcutNote.Text = "No shortcut.";
+                shortcutNote.ForeColor = Muted;
+            }
+            else if (!recording && !notch.ShortcutWorks)
+            {
+                shortcutNote.Text = "Another app already uses this. Pick a different one.";
+                shortcutNote.ForeColor = Color.FromArgb(255, 110, 100);
+            }
+            else
+            {
+                shortcutNote.Text = "Opens the notch and keeps it open; press again to close.";
+                shortcutNote.ForeColor = Muted;
+            }
+        }
+
+        // MARK: Content
+
+        void BuildContent(Panel page)
+        {
+            int y = Heading(page, "Content", S(22));
+            var intro = Label(page, "What the open notch shows. Long-press a group in the notch to move it.", S(24), y);
+            intro.ForeColor = Muted;
+            y += intro.Height + S(12);
+
+            int left = S(24), right = S(250);
+            int ly = y, ry = y;
+            ly = Group(page, "CPU", left, ly, new[] { Item.Cpu, Item.CpuTemp, Item.CpuClock, Item.CpuPower },
+                new[] { "Usage", "Temperature", "Clock speed", "Power" });
+            ly = Group(page, "Memory", left, ly, new[] { Item.Ram }, new[] { "Usage" });
+            ly = Group(page, "GPU", left, ly, new[] { Item.Gpu, Item.GpuTemp, Item.GpuClock, Item.GpuPower, Item.GpuFan },
+                new[] { "Usage", "Temperature", "Clock speed", "Power", "Fan speed" });
+            ry = Group(page, "Frame rate", right, ry, new[] { Item.Fps, Item.FpsLow }, new[] { "FPS", "1% low" });
+            ry = Group(page, "Other", right, ry, new[] { Item.Network, Item.Clock, Item.Date, Item.Battery },
+                new[] { "Network speed", "Clock", "Date", "Battery" });
+
+            var meters = Label(page, "METERS", right, ry);
+            meters.ForeColor = Muted;
+            meters.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+            ry += S(22);
+            barRadio = Radio(page, "Bar", right, ry);
+            ringRadio = Radio(page, "Ring", right + S(80), ry);
+            barRadio.CheckedChanged += delegate { if (!loading && barRadio.Checked) notch.SetMeterStyle(NotchWindow.MeterStyle.Bar); };
+            ringRadio.CheckedChanged += delegate { if (!loading && ringRadio.Checked) notch.SetMeterStyle(NotchWindow.MeterStyle.Ring); };
+            ry += S(40);
+
+            resetButton = FlatButton(page, "Reset arrangement", new Rectangle(right, ry, S(170), S(30)));
+            resetButton.Click += delegate
+            {
+                notch.ResetArrangement();
+                Reload();
+            };
+        }
+
+        /// A titled column of item checkboxes. Returns the y below it.
+        int Group(Panel page, string title, int x, int y, Item[] items, string[] labels)
+        {
+            var heading = Label(page, title.ToUpperInvariant(), x, y);
+            heading.ForeColor = Muted;
+            heading.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+            y += S(22);
+            for (int i = 0; i < items.Length; i++)
+            {
+                var item = items[i];
+                var box = Check(page, labels[i], x, y);
+                box.CheckedChanged += delegate
+                {
+                    if (!loading && box.Checked != notch.Shows(item)) notch.ToggleItem(item);
+                };
+                itemBoxes.Add(new KeyValuePair<Item, CheckBox>(item, box));
+                itemLabels[item] = labels[i];
+                y += S(26);
+            }
+            return y + S(12);
+        }
+
+        // MARK: Reading the notch's state
+
+        void Reload()
+        {
+            loading = true;
+            try
+            {
+                var modes = new[] { NotchMode.AlwaysBump, NotchMode.Auto, NotchMode.AlwaysNotch };
+                modeBox.SelectedIndex = Array.IndexOf(modes, notch.Mode);
+
+                screens = Screen.AllScreens;
+                Array.Sort(screens, (a, b) => NotchWindow.DisplayNumber(a).CompareTo(NotchWindow.DisplayNumber(b)));
+                displayBox.Items.Clear();
+                string current = notch.CurrentDisplay;
+                for (int i = 0; i < screens.Length; i++)
+                {
+                    var sc = screens[i];
+                    displayBox.Items.Add("Display " + NotchWindow.DisplayNumber(sc) + "   " + sc.Bounds.Width + " × " + sc.Bounds.Height + (sc.Primary ? "   (primary)" : ""));
+                    if (sc.DeviceName == current) displayBox.SelectedIndex = i;
+                }
+                displayBox.Enabled = screens.Length > 1;
+
+                autostartBox.Checked = Autostart.IsOn;
+                if (!recording) ShowShortcut();
+
+                foreach (var pair in itemBoxes)
+                {
+                    string reason = notch.Unavailable(pair.Key);
+                    bool on = notch.Shows(pair.Key);
+                    pair.Value.Checked = on;
+                    pair.Value.Enabled = reason == null || on;
+                    pair.Value.Text = reason == null ? itemLabels[pair.Key] : itemLabels[pair.Key] + "  (not available)";
+                    tips.SetToolTip(pair.Value, reason);
+                }
+                barRadio.Checked = notch.Meters == NotchWindow.MeterStyle.Bar;
+                ringRadio.Checked = notch.Meters == NotchWindow.MeterStyle.Ring;
+                resetButton.Enabled = notch.Arranged;
+            }
+            finally { loading = false; }
+        }
+
+        // MARK: Dark controls
+
+        int Heading(Panel page, string text, int y)
+        {
+            var label = new Label { Text = text, AutoSize = true, Location = new Point(S(22), y), Font = new Font("Segoe UI Semibold", 15f), ForeColor = Color.White };
+            page.Controls.Add(label);
+            return y + S(50);
+        }
+
+/// A label; text longer than the page wraps instead of running off its edge.
+        Label Label(Panel page, string text, int x, int y)
+        {
+            var label = new Label
+            {
+                Text = text,
+                AutoSize = true,
+                MaximumSize = new Size(page.Width - x - S(24), 0),
+                Location = new Point(x, y),
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(label);
+            return label;
+        }
+
+        ComboBox Combo(Panel page, string label, ref int y)
+        {
+            Label(page, label, S(24), y + S(4));
+            var box = new ComboBox
+            {
+                Bounds = new Rectangle(S(120), y, S(330), S(28)),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Field,
+                ForeColor = Color.White,
+            };
+            page.Controls.Add(box);
+            y += S(44);
+            return box;
+        }
+
+        CheckBox Check(Panel page, string text, int x, int y)
+        {
+            var box = new CheckBox { Text = text, AutoSize = true, Location = new Point(x, y), FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Cursor = Cursors.Hand };
+            box.FlatAppearance.BorderColor = Edge;
+            box.FlatAppearance.CheckedBackColor = Accent;
+            page.Controls.Add(box);
+            return box;
+        }
+
+        RadioButton Radio(Panel page, string text, int x, int y)
+        {
+            var radio = new RadioButton { Text = text, AutoSize = true, Location = new Point(x, y), FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Cursor = Cursors.Hand };
+            radio.FlatAppearance.BorderColor = Edge;
+            radio.FlatAppearance.CheckedBackColor = Accent;
+            page.Controls.Add(radio);
+            return radio;
+        }
+
+        Button FlatButton(Panel page, string text, Rectangle bounds)
+        {
+            var button = new Button { Text = text, Bounds = bounds, FlatStyle = FlatStyle.Flat, BackColor = Field, ForeColor = Color.White, Cursor = Cursors.Hand };
+            button.FlatAppearance.BorderColor = Edge;
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(60, 60, 60);
+            page.Controls.Add(button);
+            return button;
+        }
+    }
+}

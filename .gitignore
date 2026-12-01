@@ -1,0 +1,14 @@
+# Build output (build.ps1 compiles it next to the sources)
+WinNotch.exe
+*.pdb
+
+# Debug log (--debug)
+WinNotch.log
+
+# Editors and Windows
+.vs/
+.vscode/
+*.suo
+*.user
+Thumbs.db
+desktop.ini
