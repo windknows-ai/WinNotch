@@ -105,8 +105,16 @@ namespace WinNotch
         bool StepActivity(double dt)
         {
             float goal = ActivityVisible ? 1 : 0;
-            activityMix += (goal - activityMix) * (float)(1 - Math.Exp(-dt / 0.06));
-            if (Math.Abs(goal - activityMix) < 0.01f) activityMix = goal;
+            if (target > 0.5 ? p < 0.02 : p < 0.0005)
+                activityMix = goal; // closed: nothing on screen to crossfade from
+            else if (target > 0.5)
+            {
+                // Open: crossfade between the header and the activity.
+                activityMix += (goal - activityMix) * (float)(1 - Math.Exp(-dt / 0.06));
+                if (Math.Abs(goal - activityMix) < 0.01f) activityMix = goal;
+            }
+            // Closing: keep showing what was there, fading out with the shape, rather than
+            // flashing the header up inside a shrinking notch.
             if (activityMix == 0 && activity == null) fadingActivity = null;
             // A tinted activity pulses, so frames keep coming while it's on screen.
             bool pulsing = goal == 1 && activity.Tint != Color.Empty;

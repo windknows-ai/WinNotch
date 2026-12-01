@@ -143,7 +143,7 @@ and the only file it writes is `%APPDATA%\WinNotch\settings.ini` (your choices).
 | `--settings [general\|content\|activities]` | Open the settings window at launch |
 | `--autostart on\|off` | Turn launch at login on or off, then exit |
 | `--detail` | Open the detail view after a few seconds and keep it open |
-| `--activity-test [name]` | Show a sample live activity: `volume`, `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `hot`, `battery` |
+| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `hot`, `battery`. With `--debug`, every frame's shape is logged |
 | `--snapshot file.png` | Save just the notch (transparent background) once it settles, then exit |
 | `--demo` | Flip between bump and notch a few times |
 | `--debug` | Write `WinNotch.log` next to the exe |

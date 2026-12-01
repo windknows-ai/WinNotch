@@ -856,14 +856,28 @@ namespace WinNotch
             const double detailResponse = 0.34;
             double kd = Math.Pow(2 * Math.PI / detailResponse, 2);
             double cd = 4 * Math.PI * (dTarget > 0.5 ? 0.84 : 1.0) / detailResponse;
+            // Width only animates while the notch is open. Nearly closed, nothing shows it, so it
+            // jumps straight to its target (otherwise opening into an activity first swings out
+            // toward the old width, then back); closing, it holds, so the shape shrinks as it was.
+            // (Closing, wait until it's all but gone: snapping at 2% open still twitches a pixel.)
+            bool nearlyClosed = target > 0.5 ? p < 0.02 : p < 0.0005;
+            if (nearlyClosed)
+            {
+                notchW = notchWTarget;
+                wv = 0;
+            }
+            bool animateWidth = target > 0.5 && !nearlyClosed;
             for (int i = 0; i < steps; i++)
             {
                 double a = -k * (p - target) - c * v;
                 v += a * h;
                 p += v * h;
-                double aw = -kw * (notchW - notchWTarget) - cw * wv;
-                wv += (float)(aw * h);
-                notchW += (float)(wv * h);
+                if (animateWidth)
+                {
+                    double aw = -kw * (notchW - notchWTarget) - cw * wv;
+                    wv += (float)(aw * h);
+                    notchW += (float)(wv * h);
+                }
                 double ad = -kd * (dp - dTarget) - cd * dv;
                 dv += ad * h;
                 dp += dv * h;
@@ -891,6 +905,10 @@ namespace WinNotch
                 v = 0;
                 SizeCanvas(true); // shrink back once nothing wide is on screen
             }
+
+            if (Program.Debug && Program.ActivityTest != null)
+                Program.Log(string.Format(English, "frame p={0:F3} width={1:F1} target={2:F1} mix={3:F2} shape={4:F1}",
+                    p, notchW, notchWTarget, activityMix, Lerp(BumpW, notchW, (float)p)));
 
             long before = Stopwatch.GetTimestamp();
             Render();

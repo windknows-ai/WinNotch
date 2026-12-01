@@ -402,6 +402,19 @@ namespace WinNotch
             switch (name)
             {
                 case "volume": OnVolume(0.62f, false); break;
+                case "burst":
+                {
+                    // Like holding a volume key: 15 changes, 120 ms apart.
+                    var timer = new Timer { Interval = 120 };
+                    int step = 0;
+                    timer.Tick += delegate
+                    {
+                        OnVolume(0.30f + step * 0.02f, false);
+                        if (++step == 15) timer.Stop();
+                    };
+                    timer.Start();
+                    break;
+                }
                 case "muted": OnVolume(0.62f, true); break;
                 case "brightness": brightness = -1; OnBrightness(80); break;
                 case "charging": ShowCharging(true, -1); break;
