@@ -266,8 +266,8 @@ namespace WinNotch
             ly = Group(page, "GPU", left, ly, new[] { Item.Gpu, Item.GpuTemp, Item.GpuClock, Item.GpuPower, Item.GpuFan },
                 new[] { "Usage", "Temperature", "Clock speed", "Power", "Fan speed" });
             ry = Group(page, "Frame rate", right, ry, new[] { Item.Fps, Item.FpsLow }, new[] { "FPS", "1% low" });
-            ry = Group(page, "Other", right, ry, new[] { Item.Network, Item.Clock, Item.Date, Item.Battery },
-                new[] { "Network speed", "Clock", "Date", "Battery" });
+            ry = Group(page, "Other", right, ry, new[] { Item.Media, Item.Network, Item.Clock, Item.Date, Item.Battery },
+                new[] { "Now playing", "Network speed", "Clock", "Date", "Battery" });
 
             var meters = Label(page, "METERS", right, ry);
             meters.ForeColor = Muted;
@@ -322,8 +322,8 @@ namespace WinNotch
             intro.ForeColor = Muted;
             y += intro.Height + S(14);
 
-            var kinds = new[] { LiveKind.Volume, LiveKind.Brightness, LiveKind.Charging, LiveKind.Bluetooth, LiveKind.CapsLock, LiveKind.Microphone };
-            var labels = new[] { "Volume", "Brightness (the laptop's own screen)", "Charger plugged in or out", "Bluetooth devices connecting", "Caps Lock", "Microphone muted or unmuted" };
+            var kinds = new[] { LiveKind.Volume, LiveKind.Brightness, LiveKind.Media, LiveKind.Charging, LiveKind.Bluetooth, LiveKind.CapsLock, LiveKind.Microphone };
+            var labels = new[] { "Volume", "Brightness (the laptop's own screen)", "Song changes", "Charger plugged in or out", "Bluetooth devices connecting", "Caps Lock", "Microphone muted or unmuted" };
             for (int i = 0; i < kinds.Length; i++)
             {
                 var kind = kinds[i];

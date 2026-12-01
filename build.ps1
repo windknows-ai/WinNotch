@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $framework = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
 $csc = Join-Path $framework "csc.exe"
-# WinRT (Bluetooth): Windows' own metadata, plus the .NET facades that project it.
+# WinRT (Bluetooth, media sessions): Windows' own metadata, plus the .NET facades that project it.
 $winmd = Join-Path $env:WINDIR "System32\WinMetadata"
 
 if ($Action -eq "run") {
@@ -15,7 +15,7 @@ if ($Action -eq "run") {
     Start-Sleep -Milliseconds 300
 }
 
-$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Startup.cs", "SettingsWindow.cs" |
+$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Media.cs", "NowPlaying.cs", "Startup.cs", "SettingsWindow.cs" |
     ForEach-Object { Join-Path $here $_ }
 
 # x64: the ETW frame counter lays out native structs for 64-bit.
@@ -23,7 +23,7 @@ $sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActiviti
     /out:"$here\WinNotch.exe" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll `
     /r:"$framework\System.Runtime.dll" /r:"$framework\System.Runtime.InteropServices.WindowsRuntime.dll" `
-    /r:"$winmd\Windows.Foundation.winmd" /r:"$winmd\Windows.Devices.winmd" `
+    /r:"$winmd\Windows.Foundation.winmd" /r:"$winmd\Windows.Devices.winmd" /r:"$winmd\Windows.Media.winmd" /r:"$winmd\Windows.Storage.winmd" `
     $sources
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 Write-Host "Built $here\WinNotch.exe"

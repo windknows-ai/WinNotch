@@ -58,7 +58,10 @@ namespace WinNotch
         float[] fpsHistory = new float[0];
         ulong memUsed, memTotal;
 
-        static readonly Group[] ChartGroups = { Group.Cpu, Group.Ram, Group.Gpu, Group.Fps, Group.Network };
+        static readonly Group[] ChartGroups = { Group.Cpu, Group.Ram, Group.Gpu, Group.Fps, Group.Network, Group.Media };
+
+        /// A card's narrowest width: the Now Playing card needs room for its cover and buttons.
+        static float CardMin(Group group) { return group == Group.Media ? MediaCardMinW : CardMinW; }
 
         static readonly Color CpuColor = Color.FromArgb(70, 155, 255);
         static readonly Color MemColor = Color.FromArgb(180, 120, 255);
@@ -80,9 +83,10 @@ namespace WinNotch
         /// Wide enough for every card at its minimum width, and never narrower than the header.
         float DetailWidth()
         {
-            int n = CardGroups().Count;
-            if (n == 0) return headerWTarget;
-            float needed = n * CardMinW + (n - 1) * CardGap + 2 * (NotchTop + CardInset);
+            var cards = CardGroups();
+            if (cards.Count == 0) return headerWTarget;
+            float needed = (cards.Count - 1) * CardGap + 2 * (NotchTop + CardInset);
+            foreach (var g in cards) needed += CardMin(g);
             return Math.Min(Math.Max(headerWTarget, needed), maxNotchW);
         }
 
@@ -151,16 +155,24 @@ namespace WinNotch
         void DrawDetail(float x0, float w, float h, float rt, float alpha)
         {
             float s = scale;
+            detailHits.Clear(); // the cards record their clickable parts as they draw
+            detailHitNames.Clear();
             var cards = CardGroups();
             if (cards.Count == 0) return;
             float left = x0 + rt + CardInset * s, right = x0 + w - rt - CardInset * s;
             float top = NotchH * s + 2 * s, bottom = h - CardInset * s;
             if (bottom - top < 30 * s || right - left < 40 * s) return;
 
-            float gap = CardGap * s;
-            float cardW = (right - left - (cards.Count - 1) * gap) / cards.Count;
-            for (int i = 0; i < cards.Count; i++)
-                DrawCard(cards[i], new RectangleF(left + i * (cardW + gap), top, cardW, bottom - top), alpha);
+            // Cards share the width in proportion to their minimum widths.
+            float gap = CardGap * s, total = 0;
+            foreach (var g in cards) total += CardMin(g);
+            float available = right - left - (cards.Count - 1) * gap, x = left;
+            foreach (var g in cards)
+            {
+                float cardW = available * CardMin(g) / total;
+                DrawCard(g, new RectangleF(x, top, cardW, bottom - top), alpha);
+                x += cardW + gap;
+            }
         }
 
         void DrawCard(Group group, RectangleF r, float alpha)
@@ -170,6 +182,11 @@ namespace WinNotch
             using (var brush = new SolidBrush(Gray(21, alpha)))
             using (var path = RoundRect(r, (DetailBottom - CardInset) * s))
                 cg.FillPath(brush, path);
+            if (group == Group.Media)
+            {
+                DrawMediaCard(r, alpha);
+                return;
+            }
 
             string title, value, detail;
             float[] series, second = null;

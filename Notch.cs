@@ -53,6 +53,8 @@ namespace WinNotch
         /// --snapshot file.png: once the notch has settled, save just it (transparent
         /// background) and exit. For documentation images.
         public static string SnapshotPath;
+        /// --media-demo: made-up players instead of the real ones (for screenshots).
+        public static bool MediaDemo;
         /// A mode forced from the command line for this run; null uses the saved one.
         public static NotchMode? StartMode;
 
@@ -71,6 +73,7 @@ namespace WinNotch
             Debug = Array.IndexOf(args, "--debug") >= 0;
             Demo = Array.IndexOf(args, "--demo") >= 0;
             ForceDetail = Array.IndexOf(args, "--detail") >= 0;
+            MediaDemo = Array.IndexOf(args, "--media-demo") >= 0;
             int test = Array.IndexOf(args, "--activity-test");
             if (test >= 0) ActivityTest = test + 1 < args.Length && !args[test + 1].StartsWith("--") ? args[test + 1] : "message";
             int settings = Array.IndexOf(args, "--settings");
@@ -118,11 +121,12 @@ namespace WinNotch
         CpuTemp = 1 << 6, CpuClock = 1 << 7, CpuPower = 1 << 8,
         Gpu = 1 << 9, GpuTemp = 1 << 10, GpuClock = 1 << 11, GpuPower = 1 << 12, GpuFan = 1 << 13,
         Fps = 1 << 14, FpsLow = 1 << 15,
+        Media = 1 << 16,
     }
 
     /// Items drawn together under one label, in reading order left to right. The clock sits
     /// between them, at the split that balances the two sides.
-    enum Group { Cpu, Ram, Gpu, Fps, Network, Date, Battery }
+    enum Group { Cpu, Ram, Gpu, Fps, Network, Date, Battery, Media }
 
     /// key=value lines in %APPDATA%\WinNotch\settings.ini. Only what the user picked is stored.
     static class Settings
@@ -176,7 +180,7 @@ namespace WinNotch
         const float BumpW = 64f, BumpH = 6f, BumpTop = 3f, BumpBottom = 3f;
         const float ShadowPad = 14f;
         const float MinNotchW = 180f;
-        const Item DefaultItems = Item.Cpu | Item.Ram | Item.Clock | Item.Date | Item.Battery;
+        const Item DefaultItems = Item.Cpu | Item.Ram | Item.Clock | Item.Date | Item.Battery | Item.Media;
 
         // Timing, in seconds.
         const double HoverOpenDelay = 0.04;
@@ -256,7 +260,7 @@ namespace WinNotch
         // Text: GDI ClearType needs an opaque background, so content is drawn onto an opaque
         // black buffer (text with GDI, bars with GDI+), then copied into the notch with full
         // alpha. The notch is solid black there anyway, so the result is identical, only sharp.
-        IntPtr fontLabel, fontValue, fontTime, fontDate;
+        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont;
         float fontScale;
         IntPtr dibBits;
         IntPtr contentDc, contentDib, contentOld, contentBits;
@@ -296,23 +300,18 @@ namespace WinNotch
 
             frameAction = Frame;
             pollTimer.Interval = 25;
-            pollTimer.Tick += delegate { Poll(); };
+            pollTimer.Tick += delegate
+            {
+                long t = Stopwatch.GetTimestamp();
+                Poll();
+                Spent(0, t);
+            };
             metricsTimer.Interval = 1000;
             metricsTimer.Tick += delegate
             {
-                SampleMetrics();
-                // Frames keep being recorded; the rate is only worked out while it can be seen.
-                if (frames.Running && target > 0.5) frames.Read(AppProcesses(), out fps, out fpsLow);
-                RecordHistory();
-                CheckCharger();
-                CheckAlerts();
-                // Settled: nothing animating, or only an alert's pulse with the shape at rest.
-                bool settledForSnapshot = !animating
-                    || (activityMix >= 1 && Math.Abs(p - target) < 0.001 && Math.Abs(notchW - notchWTarget) < 0.1f);
-                if (Program.SnapshotPath != null && settledForSnapshot
-                    && Now > (Program.ForceDetail ? 9 : Program.ActivityTest != null ? 4.5 : 3.5))
-                    SaveSnapshot(Program.SnapshotPath);
-                if (p > 0.5 && !animating) Render();
+                long tick = Stopwatch.GetTimestamp();
+                try { MetricsTick(); }
+                finally { Spent(1, tick); }
             };
 
             BuildMenu();
@@ -326,6 +325,45 @@ namespace WinNotch
 
             SystemEvents.DisplaySettingsChanged += delegate { MoveToDisplay(displayName, false); };
             menu.Opening += delegate { RefreshDisplayMenu(); };
+        }
+
+        /// Once a second: readings, history, the charger and alerts, and a redraw while open.
+        void MetricsTick()
+        {
+            SampleMetrics();
+            // Frames keep being recorded; the rate is only worked out while it can be seen.
+            if (frames.Running && target > 0.5) frames.Read(AppProcesses(), out fps, out fpsLow);
+            RecordHistory();
+            CheckCharger();
+            CheckAlerts();
+            // Settled: nothing animating, or only an alert's pulse with the shape at rest.
+            bool settledForSnapshot = !animating
+                || (activityMix >= 1 && Math.Abs(p - target) < 0.001 && Math.Abs(notchW - notchWTarget) < 0.1f);
+            if (Program.SnapshotPath != null && settledForSnapshot
+                && Now > (Program.ForceDetail ? 9 : Program.ActivityTest != null ? 4.5 : 3.5))
+                SaveSnapshot(Program.SnapshotPath);
+            if (p > 0.5 && !animating) Render();
+        }
+
+        // --debug: where the UI thread's time goes (poll, metrics tick, window events),
+        // logged every 10 seconds.
+        readonly long[] spentTicks = new long[3];
+        readonly int[] spentCalls = new int[3];
+        double spentSince = -1;
+
+        void Spent(int what, long since)
+        {
+            if (!Program.Debug) return;
+            spentTicks[what] += Stopwatch.GetTimestamp() - since;
+            spentCalls[what]++;
+            if (spentSince < 0) spentSince = Now;
+            if (Now - spentSince < 10) return;
+            double ms = 1000.0 / Stopwatch.Frequency;
+            Program.Log(string.Format(English, "ui time per 10 s: poll {0:F1} ms ({1} calls), metrics {2:F1} ms ({3}), window events {4:F1} ms ({5})",
+                spentTicks[0] * ms, spentCalls[0], spentTicks[1] * ms, spentCalls[1], spentTicks[2] * ms, spentCalls[2]));
+            Array.Clear(spentTicks, 0, 3);
+            Array.Clear(spentCalls, 0, 3);
+            spentSince = Now;
         }
 
         protected override CreateParams CreateParams
@@ -365,6 +403,7 @@ namespace WinNotch
             InstallHooks();
             RegisterShortcut();
             StartLive();
+            StartMedia();
             pollTimer.Start();
             metricsTimer.Start();
             if (Program.Demo) StartDemo();
@@ -381,6 +420,7 @@ namespace WinNotch
             frames.Stop(); // ETW sessions outlive their process unless stopped
             UnregisterShortcut();
             StopLive();
+            mediaTimer.Stop();
             DestroySurface();
             DeleteFonts();
             Native.DeleteDC(measureDc);
@@ -435,6 +475,7 @@ namespace WinNotch
                 fontTime = MakeFont(15f, 600);
                 fontDate = MakeFont(12f, 400);
                 iconFont = MakeIconFont(16f);
+                mediaIconFont = MakeIconFont(19f);
             }
 
             maxNotchW = screen.Width / scale - 40;
@@ -570,9 +611,10 @@ namespace WinNotch
 
         void DeleteFonts()
         {
-            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont })
+            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont })
                 if (font != IntPtr.Zero) Native.DeleteObject(font);
-            fontLabel = fontValue = fontTime = fontDate = iconFont = IntPtr.Zero;
+            measured.Clear(); // keyed by font handle, which may be reused
+            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = IntPtr.Zero;
         }
 
         IntPtr CreateDib(out IntPtr bits)
@@ -589,6 +631,7 @@ namespace WinNotch
         void CreateSurface()
         {
             DestroySurface();
+            surfaceVersion++;
             screenDc = Native.GetDC(IntPtr.Zero);
             memDc = Native.CreateCompatibleDC(screenDc);
             dib = CreateDib(out dibBits);
@@ -699,7 +742,7 @@ namespace WinNotch
             if (pressing && !dragging && now - pressTime >= LongPress) BeginDrag();
             bool inside = hot.Contains(c.X, c.Y);
 
-            if (menu.Visible || pressing || dragging)
+            if (menu.Visible || pressing || dragging || seeking)
             {
                 // Stay open while the menu is up (changes in it show live) or a group is held.
                 hovering = true;
@@ -746,16 +789,19 @@ namespace WinNotch
                 ShowTestActivity(Program.ActivityTest);
             }
             CheckCapsLock();
+            UpdateMediaTimer();
             TickActivities(now);
 
             // Near the top edge, check the pointer every 15 ms; elsewhere every 60 ms is plenty.
-            bool near = hovering || c.Y - screen.Y < (220 + DetailH) * scale;
+            // (Open, the pointer has to be watched closely to know when it leaves.)
+            bool near = hovering || target > 0.5 || c.Y - screen.Y < 120 * scale;
             int interval = near ? 15 : 60;
             if (pollTimer.Interval != interval) pollTimer.Interval = interval;
 
             pollCount++;
             // Events cover almost everything; this catches what they don't, twice a second.
-            if (coverageDirty || now - lastCoverageCheck >= 0.5) CheckCoverage();
+            // Only Auto mode cares whether a window covers the notch.
+            if (mode == NotchMode.Auto && (coverageDirty || now - lastCoverageCheck >= 0.5)) CheckCoverage();
             if (pollCount % 60 == 0 && !menu.Visible)
             {
                 // Other topmost windows can end up above us; quietly take the top back.
@@ -794,17 +840,35 @@ namespace WinNotch
 
         void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
         {
+            long t = Stopwatch.GetTimestamp();
+            try { WinEvent(eventType, hwnd, idObject, idChild); }
+            finally { Spent(2, t); }
+        }
+
+        void WinEvent(uint eventType, IntPtr hwnd, int idObject, int idChild)
+        {
             eventCount++;
+            if (mode != NotchMode.Auto) return; // nothing else depends on coverage
             // Only whole top-level windows, not carets, cursors or controls inside them.
             if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return;
             if (Native.GetAncestor(hwnd, 2) != hwnd) return;
 
             if (eventType == 0x800B)
             {
-                // Location changes stream in (some apps fire them every frame), so only act on
-                // one that can change the answer: the covering window leaving the area, or a
-                // window entering it while nothing covers it.
-                bool inside = Intersects(hwnd);
+                // Location changes stream in (some apps fire them every frame; an animated
+                // Rainmeter skin, 60 a second), so they're filtered cheaply first. Windows the
+                // coverage check ignores anyway (tool windows, click-through overlays) can't
+                // change the answer.
+                int ex = Native.GetWindowLong(hwnd, -20);
+                if ((ex & 0x80) != 0 && (ex & 0x40000) == 0) return;
+                if ((ex & 0x20) != 0 && (ex & 0x80000) != 0) return;
+                // Then only one that can change the answer: the covering window leaving the
+                // area, or a window entering it while nothing covers it. The plain window rect
+                // (cheap) contains the DWM frame, so if it misses the area the frame does too.
+                Native.RECT rough;
+                bool inside = Native.GetWindowRect(hwnd, out rough)
+                    && Rectangle.FromLTRB(rough.Left, rough.Top, rough.Right, rough.Bottom).IntersectsWith(notchRect)
+                    && Intersects(hwnd);
                 if (hwnd == coveringHwnd ? inside : (!inside || covered)) return;
             }
 
@@ -1113,22 +1177,50 @@ namespace WinNotch
             float rb = Math.Max(0f, Math.Min((Lerp(BumpBottom, NotchBottom, q) + (DetailBottom - NotchBottom) * dq) * s, h - rt));
             float x0 = (canvasW - w) / 2f;
 
-            g.Clear(Color.Transparent);
+            long t0 = Stopwatch.GetTimestamp();
+            long t1, t2;
             using (var path = NotchPath(x0, w, h, rt, rb))
             {
                 float shadow = Clamp01((q - 0.4f) / 0.6f) * (covered ? 0.6f : 1f);
-                if (shadow > 0) DrawShadow(g, path, shadow);
-
-                using (var fill = new SolidBrush(NotchBackground())) g.FillPath(fill, path);
+                var background = NotchBackground();
+                // The shape and its shadow are only redrawn when they change: while just the
+                // content moves (a scrolling title, level bars), the last frame's are still there,
+                // since content is only ever copied inside the shape.
+                string shapeKey = string.Format(English, "{0} {1} {2} {3} {4} {5} {6}", w, h, rt, rb, shadow, background.ToArgb(), surfaceVersion);
+                if (shapeKey != lastShapeKey)
+                {
+                    lastShapeKey = shapeKey;
+                    g.Clear(Color.Transparent);
+                    if (shadow > 0) DrawShadow(g, path, shadow);
+                    using (var fill = new SolidBrush(background)) g.FillPath(fill, path);
+                    g.Flush(FlushIntention.Sync);
+                }
+                t1 = Stopwatch.GetTimestamp();
 
                 float content = Clamp01((q - 0.62f) / 0.38f);
-                if (content > 0)
-                {
-                    g.Flush(FlushIntention.Sync);
-                    DrawContent(x0, w, h, rt, rb, content, dq);
-                }
+                if (content > 0) DrawContent(x0, w, h, rt, rb, content, dq);
+                t2 = Stopwatch.GetTimestamp();
             }
             Push();
+            long t3 = Stopwatch.GetTimestamp();
+            if (Program.Debug) RenderTiming(t1 - t0, t2 - t1, t3 - t2);
+        }
+
+        long[] renderTicks = new long[3];
+        int renderCount;
+        string lastShapeKey;
+        int surfaceVersion; // bumped when the drawing surface is recreated
+
+        /// --debug: where render time goes, averaged over 100 renders.
+        void RenderTiming(long shape, long content, long push)
+        {
+            renderTicks[0] += shape; renderTicks[1] += content; renderTicks[2] += push;
+            if (++renderCount < 100) return;
+            double ms = 1000.0 / Stopwatch.Frequency / renderCount;
+            Program.Log(string.Format(English, "render: shape {0:F2} ms, content {1:F2} ms, push {2:F2} ms (canvas {3}x{4})",
+                renderTicks[0] * ms, renderTicks[1] * ms, renderTicks[2] * ms, canvasW, canvasH));
+            renderTicks = new long[3];
+            renderCount = 0;
         }
 
         /// The notch outline: concave fillets flare into the screen's top edge, then the sides
@@ -1182,7 +1274,7 @@ namespace WinNotch
         const float WingPad = 14f, ItemGap = 18f, ClockGap = 28f, ValueGap = 9f;
 
         static readonly Group[] GroupOrder =
-            { Group.Cpu, Group.Ram, Group.Gpu, Group.Fps, Group.Network, Group.Date, Group.Battery };
+            { Group.Cpu, Group.Ram, Group.Gpu, Group.Fps, Group.Media, Group.Network, Group.Date, Group.Battery };
 
         static Item ItemsOf(Group group)
         {
@@ -1194,6 +1286,7 @@ namespace WinNotch
                 case Group.Fps: return Item.Fps | Item.FpsLow;
                 case Group.Network: return Item.Network;
                 case Group.Date: return Item.Date;
+                case Group.Media: return Item.Media;
                 default: return Item.Battery;
             }
         }
@@ -1443,7 +1536,14 @@ namespace WinNotch
 
         void OnPress(MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left || target < 0.5 || p < 0.9 || dTarget > 0.5 || dp > 0.05) return;
+            if (e.Button != MouseButtons.Left) return;
+            // In the open detail view, presses go to the cards (media buttons, seek bar...).
+            if (dTarget > 0.5 && dp > 0.9)
+            {
+                OnDetailPress(e.Location);
+                return;
+            }
+            if (target < 0.5 || p < 0.9 || dTarget > 0.5 || dp > 0.05) return;
             Group g;
             if (!HitGroup(e.Location, out g)) return;
             pressing = true;
@@ -1464,13 +1564,18 @@ namespace WinNotch
                 Program.Log("drag: press cancelled, pointer moved to " + e.Location);
             }
             if (dragging) MoveDrag(e.X);
+            if (seeking) MoveSeek(e.X);
         }
 
         void OnRelease(MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
+            if (seeking) EndSeek();
+            // A short click (no long press, no drag) on the Media item plays or pauses.
+            bool click = pressing && !dragging;
             pressing = false;
             if (dragging) EndDrag();
+            else if (click && pressGroup == Group.Media) TogglePlay(NowPlaying);
         }
 
         void BeginDrag()
@@ -1661,6 +1766,9 @@ namespace WinNotch
                     // Measured with a long sample so the width doesn't change from day to day.
                     return Slot(DateTime.Now.ToString("ddd, MMM d", English), "Wed, Sep 30", x, bottom, alpha, draw, fontDate, 165);
 
+                case Group.Media:
+                    return DrawMediaGroup(x, bottom, alpha, draw);
+
                 default:
                     return Battery(x, bottom, alpha, draw);
             }
@@ -1824,12 +1932,21 @@ namespace WinNotch
             return Color.FromArgb(48, 209, 88);
         }
 
+        /// Text widths, cached: layout measures the same strings (slot samples, labels) every
+        /// frame. Cleared when the fonts change, or if it grows large (changing values).
+        readonly System.Collections.Generic.Dictionary<string, int> measured = new System.Collections.Generic.Dictionary<string, int>();
+
         int Measure(string text, IntPtr font)
         {
+            string key = font.ToInt64().ToString() + "\u0001" + text;
+            int width;
+            if (measured.TryGetValue(key, out width)) return width;
             IntPtr old = Native.SelectObject(measureDc, font);
             Native.SIZE size;
             Native.GetTextExtentPoint32(measureDc, text, text.Length, out size);
             Native.SelectObject(measureDc, old);
+            if (measured.Count > 4000) measured.Clear();
+            measured[key] = size.CX;
             return size.CX;
         }
 
@@ -1908,6 +2025,7 @@ namespace WinNotch
             showMenu.DropDownItems.Add(fpsMenu);
 
             showMenu.DropDownItems.Add(new ToolStripSeparator());
+            AddShowItem(showMenu, Item.Media, "Now playing");
             AddShowItem(showMenu, Item.Ram, "RAM");
             AddShowItem(showMenu, Item.Network, "Network speed");
             AddShowItem(showMenu, Item.Clock, "Clock");
@@ -2081,6 +2199,7 @@ namespace WinNotch
             notchItem.Checked = value == NotchMode.AlwaysNotch;
             bumpItem.Checked = value == NotchMode.AlwaysBump;
             hovering = false;
+            coverageDirty = true; // Auto needs a fresh look at once (other modes ignore it)
         }
 
         // MARK: Helpers
@@ -2179,6 +2298,10 @@ namespace WinNotch
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
         [DllImport("user32.dll")] public static extern short GetKeyState(int key);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int command);
+        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("gdi32.dll")] public static extern int IntersectClipRect(IntPtr hdc, int left, int top, int right, int bottom);
+        [DllImport("gdi32.dll")] public static extern int SelectClipRgn(IntPtr hdc, IntPtr region);
 
 /// PROCESSENTRY32W (568 bytes on x64) without its 260-character name, which isn't needed:
         /// leaving it out keeps the struct blittable, so a snapshot of every process copies

@@ -17,18 +17,26 @@ Rest the pointer on it for a moment and it drops open into live charts:
 - **Your choice of readings:** CPU usage, temperature, clock and power; memory; NVIDIA GPU
   usage, temperature, clock, power and fan; frame rate and 1% low of the app in front; network
   speed; clock, date and battery.
+- **Now Playing** for any app in Windows' media controls (Spotify, QQ Music, NetEase, a video
+  in the browser): cover, scrolling title and level bars that move with the sound; a click
+  plays or pauses. In the detail view, a card with the cover, progress (drag to seek where the
+  player allows it), previous / play / next, and a chip per app when several have media.
 - **Arrange by dragging:** long-press a group in the open notch and drag it where you want it.
   The clock stays in the middle.
 - **Bars or rings** for usage meters.
 - **Live activities:** the notch pops up on its own for a moment when the volume or
-  brightness changes, the charger is plugged in or out, a Bluetooth device connects, Caps Lock
-  or the microphone mute is switched, and when the CPU or GPU runs hot or the battery runs low.
+  brightness changes, the song changes, the charger is plugged in or out, a Bluetooth device
+  connects, Caps Lock or the microphone mute is switched, and when the CPU or GPU runs hot or the
+  battery runs low.
 - **Global shortcut** (Ctrl+Alt+N by default) to open it and keep it open.
 - **Launch at login**, a **settings window**, and support for **any display** you pick.
-- **Light:** about 0.5% of one CPU core and ~30 MB while idle; animations run at your display's
-  refresh rate.
+- **Light:** under 1% of one CPU core and about 75 MB while idle; animations run at your
+  display's refresh rate, and Now Playing's scrolling and level bars at 30 fps, only while
+  they're on screen.
 
 ![Ring meters](docs/notch-rings.png)
+
+![Now Playing in the notch and in the detail view](docs/now-playing.png)
 
 ![Live activities: volume, charging, Bluetooth, Caps Lock, microphone, temperature alert](docs/activities.png)
 
@@ -69,6 +77,8 @@ rights needed).
 | Keep the pointer on the open notch for 2.5 s | The detail view opens with charts |
 | Long-press a group, then drag | Move it; drop it anywhere, including across the clock |
 | Right-click the notch or the bump | Mode, Show, Display, Launch at login, Settings, Quit |
+| Click the Media item | Play or pause |
+| In the detail view's Now Playing card | Click the cover to bring the player forward; previous / play / next; drag the progress bar to seek; pick a source chip |
 | Ctrl+Alt+N | Open and keep open; press again to close |
 
 **Modes** (right-click menu or Settings → General):
@@ -89,6 +99,7 @@ greyed out with the reason.
 | GPU | Usage, temperature, clock speed, power, fan speed | NVML, only while the notch is open, so a laptop's GPU can sleep |
 | Frame rate | FPS, 1% low | DXGI and D3D9 present events of the app in front (or the child process that draws for it, as browsers do) |
 | Network | Download and upload speed | Wi-Fi and Ethernet adapters |
+| Now Playing | Cover, title, level bars | Windows' media sessions (System Media Transport Controls); levels from the output's Core Audio peak meter |
 | | Clock, date, battery | |
 
 **Live activities** (Settings → Activities, each can be turned off):
@@ -96,6 +107,7 @@ greyed out with the reason.
 | Activity | Shows | Read from |
 | --- | --- | --- |
 | Volume | Level bar, or Muted | Core Audio volume notifications of the default output |
+| Song changes | Cover, title and artist | Windows' media sessions |
 | Brightness | Level bar | The display driver's brightness event (the laptop's own screen only) |
 | Charger | Charging, or On battery with the time left | Windows power status |
 | Bluetooth | Device name, and its battery when Windows knows it | A WinRT device watcher over paired devices |
@@ -129,6 +141,8 @@ and the only file it writes is `%APPDATA%\WinNotch\settings.ini` (your choices).
 | `LiveActivities.cs` | The activities themselves (volume, charger, Bluetooth, alerts...) and their drawing |
 | `Audio.cs` | Core Audio: output volume and mute, input mute, default-device changes |
 | `Watchers.cs` | Brightness (WMI) and Bluetooth (WinRT device watcher) |
+| `Media.cs` | Windows' media sessions: tracks, covers, timeline, play/pause/skip/seek |
+| `NowPlaying.cs` | The Media item, the song-change activity and the Now Playing card |
 | `Sensors.cs` | CPU and GPU sensors, and the ETW frame counter |
 | `Startup.cs` | Launch at login and the global shortcut |
 | `SettingsWindow.cs` | The settings window |
@@ -143,7 +157,8 @@ and the only file it writes is `%APPDATA%\WinNotch\settings.ini` (your choices).
 | `--settings [general\|content\|activities]` | Open the settings window at launch |
 | `--autostart on\|off` | Turn launch at login on or off, then exit |
 | `--detail` | Open the detail view after a few seconds and keep it open |
-| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `hot`, `battery`. With `--debug`, every frame's shape is logged |
+| `--media-demo` | Use made-up players instead of the real ones (for screenshots) |
+| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `hot`, `battery`, `song`. With `--debug`, every frame's shape is logged |
 | `--snapshot file.png` | Save just the notch (transparent background) once it settles, then exit |
 | `--demo` | Flip between bump and notch a few times |
 | `--debug` | Write `WinNotch.log` next to the exe |

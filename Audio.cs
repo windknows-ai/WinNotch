@@ -69,8 +69,9 @@ namespace WinNotch
         void Attach()
         {
             Detach();
-            output = Endpoint(Render);
-            input = Endpoint(Capture);
+            output = Activate<IAudioEndpointVolume>(Render);
+            input = Activate<IAudioEndpointVolume>(Capture);
+            meter = Activate<IAudioMeterInformation>(Render);
             if (output != null)
             {
                 float level;
@@ -96,22 +97,40 @@ namespace WinNotch
         {
             if (output != null) { try { output.UnregisterControlChangeNotify(outputCallback); } catch { } Marshal.ReleaseComObject(output); }
             if (input != null) { try { input.UnregisterControlChangeNotify(inputCallback); } catch { } Marshal.ReleaseComObject(input); }
+            if (meter != null) Marshal.ReleaseComObject(meter);
             output = input = null;
+            meter = null;
         }
 
-        IAudioEndpointVolume Endpoint(int flow)
+        /// An interface on the default device for this direction (output or input).
+        T Activate<T>(int flow) where T : class
         {
             try
             {
                 IMMDevice device;
                 if (enumerator.GetDefaultAudioEndpoint(flow, Console, out device) != 0 || device == null) return null;
-                var iid = typeof(IAudioEndpointVolume).GUID;
-                object volume;
-                device.Activate(ref iid, 1 /* CLSCTX_INPROC_SERVER */, IntPtr.Zero, out volume);
+                var iid = typeof(T).GUID;
+                object activated;
+                device.Activate(ref iid, 1 /* CLSCTX_INPROC_SERVER */, IntPtr.Zero, out activated);
                 Marshal.ReleaseComObject(device);
-                return (IAudioEndpointVolume)volume;
+                return activated as T;
             }
             catch { return null; }
+        }
+
+        IAudioMeterInformation meter;
+
+        /// The output's peak level right now, 0..1 (what's actually playing, after volume).
+        public float Peak()
+        {
+            if (meter == null) return 0;
+            try
+            {
+                float peak;
+                meter.GetPeakValue(out peak);
+                return peak;
+            }
+            catch { return 0; }
         }
 
         // AUDIO_VOLUME_NOTIFICATION_DATA: guidEventContext (16), bMuted (4), fMasterVolume (4), ...
@@ -181,6 +200,12 @@ namespace WinNotch
             void GetChannelVolumeLevelScalar(uint channel, out float level);
             void SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid context);
             void GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+        }
+
+        [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IAudioMeterInformation
+        {
+            void GetPeakValue(out float peak);
         }
 
         [ComImport, Guid("657804FA-D6AD-4496-8A60-352752AF4F89"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

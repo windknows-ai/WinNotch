@@ -18,8 +18,8 @@ namespace WinNotch
     enum LiveKind
     {
         None = 0,
-        Volume = 1, Brightness = 2, Charging = 4, Bluetooth = 8, CapsLock = 16, Microphone = 32, Alerts = 64,
-        All = Volume | Brightness | Charging | Bluetooth | CapsLock | Microphone | Alerts,
+        Volume = 1, Brightness = 2, Charging = 4, Bluetooth = 8, CapsLock = 16, Microphone = 32, Alerts = 64, Media = 128,
+        All = Volume | Brightness | Charging | Bluetooth | CapsLock | Microphone | Alerts | Media,
     }
 
     sealed partial class NotchWindow
@@ -346,7 +346,7 @@ namespace WinNotch
         }
 
         /// Text in a color (PutText only does greys), faded toward the notch's background.
-        int PutColored(string text, IntPtr font, Color color, float alpha, int x, int bottom, int align)
+        int PutColored(string text, IntPtr font, Color color, float alpha, int x, int bottom, int align, int top = 0)
         {
             int width = Measure(text, font);
             int start = align < 0 ? x : align > 0 ? x - width : x - width / 2;
@@ -354,8 +354,8 @@ namespace WinNotch
             IntPtr old = Native.SelectObject(contentDc, font);
             var c = Dim(color, alpha);
             Native.SetTextColor(contentDc, c.R | c.G << 8 | c.B << 16);
-            var rect = new Native.RECT { Left = start, Top = 0, Right = start + width + 2, Bottom = bottom };
-            Native.DrawText(contentDc, text, -1, ref rect, 0x20 | 0x4 | 0x800 | 0x100);
+            var rect = new Native.RECT { Left = start, Top = top, Right = start + width + 2, Bottom = bottom };
+            Native.DrawText(contentDc, text, -1, ref rect, 0x20 | 0x4 | 0x800 | 0x100); // SINGLELINE | VCENTER | NOPREFIX | NOCLIP
             Native.SelectObject(contentDc, old);
             Native.GdiFlush();
             return align > 0 ? start : start + width;
@@ -423,6 +423,7 @@ namespace WinNotch
                 case "caps": ShowCaps(true); break; // as if switched on; the real key isn't touched
                 case "mic": OnMicMute(true); break;
                 case "hot": ShowHotAlert("cpu", "CPU", 94); break;
+                case "song": if (NowPlaying != null) ShowSongActivity(NowPlaying); break;
                 case "battery": ShowBatteryAlert(false); break;
                 default: ShowMessage("test", "Live activities", "work", 3); break;
             }
