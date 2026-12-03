@@ -50,23 +50,37 @@ namespace WinNotch
 
         static LyricLine[] Lookup(string title, string artist, string album, double seconds)
         {
-            string file = Path.Combine(Folder, Hash(title + "\n" + artist) + ".lrc");
-            if (File.Exists(file))
+            // Cached per version: the same title and artist can be a studio take and a 90-second
+            // live cut, with different lyrics timings. Without a length nothing is cached.
+            int length = (int)Math.Round(seconds);
+            string file = length > 0 ? Path.Combine(Folder, Hash(title + "\n" + artist + "\n" + length) + ".lrc") : null;
+            if (file != null && File.Exists(file))
             {
                 string cached = File.ReadAllText(file, Encoding.UTF8);
                 // "Not found" is believed for 3 days; then it's asked again (lyrics get added).
-                if (cached != NotFound) return Parse(cached);
-                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromDays(3)) return null;
+                if (cached != NotFound)
+                {
+                    var lines = Parse(cached);
+                    if (Fits(lines, seconds)) return lines;
+                }
+                else if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromDays(3)) return null;
             }
 
             Program.Log("lyrics: looking up \"" + title + "\" by \"" + artist + "\", " + Math.Round(seconds) + " s");
             string lrc = Fetch(title, artist, album, seconds);
             if (lrc == null) return null; // a network error: try again next time
-            // Without a length the search can't tell versions apart: don't remember a miss.
-            if (lrc.Length == 0 && seconds <= 0) return null;
+            var found = lrc.Length > 0 ? Parse(lrc) : null;
+            if (!Fits(found, seconds)) { found = null; lrc = ""; }
+            if (file == null) return found;
             Directory.CreateDirectory(Folder);
             File.WriteAllText(file, lrc.Length > 0 ? lrc : NotFound, new UTF8Encoding(false));
-            return lrc.Length > 0 ? Parse(lrc) : null;
+            return found;
+        }
+
+        /// Lyrics for another version run past the end of this one: not these.
+        static bool Fits(LyricLine[] lines, double seconds)
+        {
+            return lines != null && (seconds <= 0 || lines[lines.Length - 1].Time <= seconds + 10);
         }
 
         /// The synced lyrics as LRC text; "" if LRCLIB has none; null on a network error.
@@ -255,13 +269,20 @@ namespace WinNotch
             StartAnimation();
         }
 
+        /// Title, artist and length: another version of a song (a live cut) is another track,
+        /// and a length that arrives after the title starts a new lookup.
+        static string TrackKey(MediaSource source)
+        {
+            return source.Title + "\n" + source.Artist + "\n" + Math.Round(source.Duration.TotalSeconds);
+        }
+
         /// From OnMediaChanged: a new track looks its lyrics up.
         void UpdateLyrics()
         {
             if (!lyricsOn) return;
             var now = NowPlaying;
             if (now == null || !now.HasTrack || Program.MediaDemo) return;
-            string key = now.Title + "\n" + now.Artist;
+            string key = TrackKey(now);
             if (key == lyricsKey) return;
             lyricsKey = key;
             lyrics = null;
@@ -283,7 +304,7 @@ namespace WinNotch
         {
             var now = NowPlaying;
             if (!lyricsOn || now == null || !now.HasTrack) return;
-            string key = now.Title + "\n" + now.Artist;
+            string key = TrackKey(now);
             if (key != lyricsKey) return; // changed again: its own timer is coming
             string title = now.Title, artist = now.Artist, album = now.Album;
             LyricsSource.Find(title, artist, album, now.Duration.TotalSeconds, lines =>
@@ -311,7 +332,7 @@ namespace WinNotch
             {
                 var now = NowPlaying;
                 if (!lyricsOn || lyrics == null || now == null || !now.HasTrack) return null;
-                return now.Title + "\n" + now.Artist == lyricsKey ? lyrics : null;
+                return TrackKey(now) == lyricsKey ? lyrics : null;
             }
         }
 

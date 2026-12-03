@@ -349,8 +349,9 @@ namespace WinNotch
         void MetricsTick()
         {
             SampleMetrics();
-            // Frames keep being recorded; the rate is only worked out while it can be seen.
-            if (frames.Running && target > 0.5) frames.Read(AppProcesses(), out fps, out fpsLow);
+            // Worked out every second, open or not, so the 5- and 15-minute charts record what
+            // really happened (reading it only while open left the last rate repeating).
+            if (frames.Running) frames.Read(AppProcesses(), out fps, out fpsLow);
             RecordHistory();
             CheckCharger();
             CheckAlerts();
