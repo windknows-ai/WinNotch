@@ -263,13 +263,16 @@ namespace WinNotch
             int x = (int)Math.Round(left + cover + 20 * s), end = (int)Math.Round(column);
             int room = end - x;
 
-            // The visualizer takes the room right of the text, when there's enough of it.
+            // The visualizer (and the lyrics over it) take the room right of the text, when
+            // there's enough of it.
             const float TextW = 330f, VisGap = 28f;
             float visW = room - (TextW + VisGap) * s;
-            if (visualizer != VisualizerStyle.Off && visW >= 140 * s)
+            bool withLyrics = ShownLyrics != null;
+            if ((visualizer != VisualizerStyle.Off || withLyrics) && visW >= 140 * s)
             {
                 var vis = new RectangleF(x + (TextW + VisGap) * s, top + 8 * s, visW, panel - 16 * s);
-                DrawVisualizer(vis, now != null ? now.Accent : Color.White, alpha, now != null && now.Playing);
+                DrawVisualizer(vis, now != null ? now.Accent : Color.White, alpha * (withLyrics ? 0.2f : 1), now != null && now.Playing);
+                if (withLyrics) DrawLyrics(vis, alpha);
                 if (Now < visNameUntil)
                 {
                     // The style's name, for a moment after a click changed it.
@@ -371,8 +374,10 @@ namespace WinNotch
             }
             else
             {
+                // The second line: the current lyric while there's one, else the artist.
+                string line = now.Playing ? CurrentLyricText() : null;
                 PutText(Fit(now.Title, fontBody, room), fontBody, 250, alpha, x, titleBottom, -1, true, titleTop);
-                PutText(Fit(now.Artist, fontLabel, room), fontLabel, 150, alpha, x, lineBottom, -1, true, titleBottom);
+                PutText(Fit(line ?? now.Artist, fontLabel, room), fontLabel, line != null ? 200 : 150, alpha, x, lineBottom, -1, true, titleBottom);
             }
 
             // The controls along the bottom, the visualizer between them and the title.

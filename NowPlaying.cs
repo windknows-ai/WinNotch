@@ -99,6 +99,7 @@ namespace WinNotch
                 }
             }
             mediaPrimed = true;
+            UpdateLyrics();
             if (seeking) return;
             if (p > 0.5 && !animating) Render();
         }
@@ -173,6 +174,9 @@ namespace WinNotch
 
             int slot = (int)Math.Round(MediaTitleW * s);
             string title = now == null || !now.HasTrack ? "Not playing" : now.Title;
+            // The current lyric line in place of the title, if chosen (the title between lines).
+            string line = lyricsInHeader && now != null && now.Playing ? CurrentLyricText() : null;
+            if (line != null) title = line;
             if (draw)
             {
                 bool idle = now == null || !now.HasTrack;

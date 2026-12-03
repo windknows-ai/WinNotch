@@ -297,6 +297,7 @@ namespace WinNotch
             LoadCardOrder();
             LoadVisualizer();
             LoadChartRange();
+            LoadLyrics();
             TwoRows = Settings.Get("twoRows") == bool.TrueString;
             foreach (string name in (Settings.Get("lowerRow") ?? "").Split(','))
             {

@@ -60,10 +60,12 @@ namespace WinNotch
             AddTab(sidebar, "general", "General", 0);
             AddTab(sidebar, "content", "Content", 1);
             AddTab(sidebar, "activities", "Activities", 2);
+            AddTab(sidebar, "music", "Music", 3);
 
             BuildGeneral(AddPage("general"));
             BuildContent(AddPage("content"));
             BuildActivities(AddPage("activities"));
+            BuildMusic(AddPage("music"));
             ShowPage("general");
             Reload();
         }
@@ -323,29 +325,6 @@ namespace WinNotch
             ringRadio.CheckedChanged += delegate { if (!loading && ringRadio.Checked) notch.SetMeterStyle(NotchWindow.MeterStyle.Ring); };
             ry += S(40);
 
-            var vis = Label(page, "MUSIC VISUALIZER", right, ry);
-            vis.ForeColor = Muted;
-            vis.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
-            ry += S(22);
-            visualizerBox = new ComboBox
-            {
-                Bounds = new Rectangle(right, ry, S(190), S(28)),
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Field,
-                ForeColor = Color.White,
-            };
-            visualizerBox.Items.AddRange(new object[] { "Off", "Bars", "Mirror", "Wave", "Dots", "Oscilloscope" });
-            visualizerBox.SelectedIndexChanged += delegate
-            {
-                if (!loading) notch.SetVisualizer((VisualizerStyle)visualizerBox.SelectedIndex);
-            };
-            page.Controls.Add(visualizerBox);
-            ry += S(32);
-            var visNote = Label(page, "In the music view. Click it there to try the next one.", right, ry);
-            visNote.MaximumSize = new Size(S(210), 0);
-            visNote.ForeColor = Muted;
-            ry += visNote.Height + S(16);
 
             resetButton = FlatButton(page, "Reset arrangement", new Rectangle(left, ly, S(170), S(30)));
             resetButton.Click += delegate
@@ -375,6 +354,38 @@ namespace WinNotch
                 y += S(26);
             }
             return y + S(12);
+        }
+
+        // MARK: Music
+
+        CheckBox lyricsBox, lyricsHeaderBox;
+
+        void BuildMusic(Panel page)
+        {
+            int y = Heading(page, "Music", S(22));
+            visualizerBox = Combo(page, "Visualizer", ref y);
+            visualizerBox.Items.AddRange(new object[] { "Off", "Bars", "Mirror", "Wave", "Dots", "Oscilloscope" });
+            visualizerBox.SelectedIndexChanged += delegate
+            {
+                if (!loading) notch.SetVisualizer((VisualizerStyle)visualizerBox.SelectedIndex);
+            };
+            var visNote = Label(page, "Shown in the music view and on the Now Playing card. Click it in the music view to try the next style.", S(120), y - S(12));
+            visNote.ForeColor = Muted;
+            y += visNote.Height + S(16);
+
+            lyricsBox = Check(page, "Show synced lyrics", S(24), y);
+            lyricsBox.CheckedChanged += delegate
+            {
+                if (!loading) notch.SetLyrics(lyricsBox.Checked);
+                lyricsHeaderBox.Enabled = lyricsBox.Checked;
+            };
+            y += S(28);
+            var lyricsNote = Label(page, "Looks each new song up on lrclib.net, a free lyrics database: its title, artist, album and length are sent there. "
+                + "Found lyrics are kept in %APPDATA%\\WinNotch\\lyrics, so a song is only looked up once.", S(44), y);
+            lyricsNote.ForeColor = Muted;
+            y += lyricsNote.Height + S(12);
+            lyricsHeaderBox = Check(page, "Show the current line in place of the title in the notch", S(44), y);
+            lyricsHeaderBox.CheckedChanged += delegate { if (!loading) notch.SetLyricsInHeader(lyricsHeaderBox.Checked); };
         }
 
 // MARK: Activities
@@ -499,6 +510,9 @@ namespace WinNotch
                     tips.SetToolTip(pair.Value, reason);
                 }
                 visualizerBox.SelectedIndex = (int)notch.Visualizer;
+                lyricsBox.Checked = notch.LyricsOn;
+                lyricsHeaderBox.Checked = notch.LyricsInHeader;
+                lyricsHeaderBox.Enabled = notch.LyricsOn;
                 barRadio.Checked = notch.Meters == NotchWindow.MeterStyle.Bar;
                 ringRadio.Checked = notch.Meters == NotchWindow.MeterStyle.Ring;
                 resetButton.Enabled = notch.Arranged;
