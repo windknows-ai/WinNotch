@@ -1,4 +1,4 @@
-# Builds WinNotch.exe with the C# compiler that ships with Windows (.NET Framework 4.x); no SDK needed.
+﻿# Builds WinNotch.exe with the C# compiler that ships with Windows (.NET Framework 4.x); no SDK needed.
 #   .\build.ps1        build
 #   .\build.ps1 run    build, stop a running copy, and start the new one
 param([string]$Action = "")
@@ -15,7 +15,7 @@ if ($Action -eq "run") {
     Start-Sleep -Milliseconds 300
 }
 
-$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Media.cs", "NowPlaying.cs", "Startup.cs", "SettingsWindow.cs" |
+$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Media.cs", "NowPlaying.cs", "MusicView.cs", "Startup.cs", "Modes.cs", "SettingsWindow.cs" |
     ForEach-Object { Join-Path $here $_ }
 
 # x64: the ETW frame counter lays out native structs for 64-bit.

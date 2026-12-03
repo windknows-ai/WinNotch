@@ -4,8 +4,9 @@
 //     "Thermal Zone Information" (the ACPI thermal zone, which tracks the CPU on laptops),
 //     "Processor Information" (% Processor Performance × base frequency, as Task Manager does)
 //     and "Energy Meter" (RAPL package power, in milliwatts).
-//   * GPU usage, temperature, clock, power and fan, from NVML (nvml.dll, part of the NVIDIA
-//     driver). A laptop's GPU sleeps when idle and a query wakes it, so these are only read
+//   * GPU usage as Task Manager shows it, from the "GPU Engine" counters (see GpuEngines);
+//     temperature, clock, power and fan (and usage, if those counters are missing) from NVML
+//     (nvml.dll, part of the NVIDIA driver). A laptop's GPU sleeps when idle and a query wakes it, so these are only read
 //     while the notch is open; the last values are kept in between.
 //   * Frame rate and 1% low of the foreground app, from the DXGI and D3D9 "present" events in
 //     a real-time ETW session (needs admin or the "Performance Log Users" group).
@@ -44,6 +45,7 @@ namespace WinNotch
 
         bool gpuReady;
         IntPtr gpu;
+        int gpuLogCount;
 
         const Item CpuItems = Item.CpuTemp | Item.CpuClock | Item.CpuPower;
         const Item GpuItems = Item.Gpu | Item.GpuTemp | Item.GpuClock | Item.GpuPower | Item.GpuFan;
@@ -154,8 +156,14 @@ namespace WinNotch
             uint value;
             if ((needed & Item.Gpu) != 0)
             {
+                // Task Manager's number (the busiest engine) when the counters are there; NVML's
+                // own utilization samples differently and often disagrees with it.
+                float engines = GpuEngines.Usage();
                 Nvml.Utilization u;
-                GpuUsage = Nvml.GetUtilization(gpu, out u) == 0 ? u.Gpu / 100f : float.NaN;
+                bool nvml = Nvml.GetUtilization(gpu, out u) == 0;
+                GpuUsage = !float.IsNaN(engines) ? engines : nvml ? u.Gpu / 100f : float.NaN;
+                if (Program.Debug && ++gpuLogCount % 10 == 0)
+                    Program.Log("gpu: engines " + Math.Round(engines * 100) + "%, nvml " + (nvml ? u.Gpu + "%" : "-"));
             }
             if ((needed & Item.GpuTemp) != 0)
                 GpuTemp = Nvml.GetTemperature(gpu, 0, out value) == 0 ? value : float.NaN;
@@ -184,6 +192,144 @@ namespace WinNotch
             [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetClockInfo")] public static extern int GetClock(IntPtr device, int type, out uint mhz);
             [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetPowerUsage")] public static extern int GetPower(IntPtr device, out uint milliwatts);
             [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetFanSpeed")] public static extern int GetFan(IntPtr device, out uint percent);
+        }
+    }
+
+    /// GPU usage as Task Manager shows it: the "GPU Engine" counters give each process's share of
+    /// each engine (3D, copy, video decode...); summed per engine, the busiest engine is the GPU's
+    /// usage. Only the NVIDIA adapter's engines count (found through DXGI by its LUID), so an
+    /// integrated GPU doesn't mix in.
+    static class GpuEngines
+    {
+        static IntPtr query, counter;
+        static bool tried;
+        static long lastCollect;
+        static string luid; // "luid_0x00000000_0x0000F0A2", as in the counters' instance names
+
+        /// 0..1, or NaN if the counters aren't available. Call about once a second.
+        public static float Usage()
+        {
+            if (!tried)
+            {
+                tried = true;
+                try
+                {
+                    luid = NvidiaLuid();
+                    if (luid == null) return float.NaN;
+                    if (Pdh.PdhOpenQuery(null, IntPtr.Zero, out query) != 0) return float.NaN;
+                    if (Pdh.PdhAddEnglishCounter(query, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out counter) != 0)
+                    {
+                        Pdh.PdhCloseQuery(query);
+                        query = IntPtr.Zero;
+                    }
+                }
+                catch (Exception e) { Program.Log("gpu engines: " + e.Message); query = IntPtr.Zero; }
+            }
+            if (query == IntPtr.Zero) return float.NaN;
+            if (Pdh.PdhCollectQueryData(query) != 0) return float.NaN;
+            // A rate between this sample and the last: the first one, or one after a long gap
+            // (the notch was closed), would be an average over too long a time.
+            long now = Stopwatch.GetTimestamp(), last = lastCollect;
+            lastCollect = now;
+            if (last == 0 || now - last > 2.5 * Stopwatch.Frequency) return float.NaN;
+
+            uint size = 0, count;
+            int status = Pdh.PdhGetFormattedCounterArray(counter, Pdh.FormatDouble, ref size, out count, IntPtr.Zero);
+            if (status != Pdh.MoreData || size == 0) return float.NaN;
+            IntPtr buffer = Marshal.AllocHGlobal((int)size);
+            try
+            {
+                if (Pdh.PdhGetFormattedCounterArray(counter, Pdh.FormatDouble, ref size, out count, buffer) != 0) return float.NaN;
+                var engines = new System.Collections.Generic.Dictionary<string, double>();
+                int itemSize = IntPtr.Size + 16; // name pointer; status (+ padding); double
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr item = new IntPtr(buffer.ToInt64() + (long)i * itemSize);
+                    string name = Marshal.PtrToStringUni(Marshal.ReadIntPtr(item));
+                    if (name == null || name.IndexOf(luid, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    if (Marshal.ReadInt32(item, IntPtr.Size) != 0) continue; // PDH_CSTATUS_VALID_DATA
+                    double value = BitConverter.Int64BitsToDouble(Marshal.ReadInt64(item, IntPtr.Size + 8));
+                    int at = name.IndexOf("_phys_", StringComparison.Ordinal);
+                    string engine = at >= 0 ? name.Substring(at) : name; // "_phys_0_eng_0_engtype_3D"
+                    double sum;
+                    engines.TryGetValue(engine, out sum);
+                    engines[engine] = sum + value;
+                }
+                double busiest = 0;
+                foreach (var pair in engines) busiest = Math.Max(busiest, pair.Value);
+                return (float)Math.Min(1, busiest / 100);
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+
+        /// The first NVIDIA adapter's LUID, formatted as the counters name it.
+        static string NvidiaLuid()
+        {
+            var iid = typeof(IDXGIFactory1).GUID;
+            object factoryObject;
+            if (CreateDXGIFactory1(ref iid, out factoryObject) != 0) return null;
+            var factory = (IDXGIFactory1)factoryObject;
+            try
+            {
+                for (uint i = 0; i < 16; i++)
+                {
+                    IDXGIAdapter1 adapter;
+                    if (factory.EnumAdapters1(i, out adapter) != 0) break; // DXGI_ERROR_NOT_FOUND
+                    try
+                    {
+                        AdapterDesc1 desc;
+                        if (adapter.GetDesc1(out desc) == 0 && desc.VendorId == 0x10DE)
+                            return string.Format("luid_0x{0:X8}_0x{1:X8}", desc.LuidHigh, desc.LuidLow);
+                    }
+                    finally { Marshal.ReleaseComObject(adapter); }
+                }
+            }
+            finally { Marshal.ReleaseComObject(factory); }
+            return null;
+        }
+
+        [DllImport("dxgi.dll")]
+        static extern int CreateDXGIFactory1(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object factory);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct AdapterDesc1
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+            public uint VendorId, DeviceId, SubSysId, Revision;
+            public UIntPtr DedicatedVideoMemory, DedicatedSystemMemory, SharedSystemMemory;
+            public uint LuidLow;
+            public int LuidHigh;
+            public uint Flags;
+        }
+
+        // Only the methods used are typed; the others hold their vtable slots.
+        [ComImport, Guid("770aae78-f26f-4dba-a829-253c83d1b387"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IDXGIFactory1
+        {
+            void SetPrivateData(); void SetPrivateDataInterface(); void GetPrivateData(); void GetParent();
+            void EnumAdapters(); void MakeWindowAssociation(); void GetWindowAssociation(); void CreateSwapChain(); void CreateSoftwareAdapter();
+            [PreserveSig] int EnumAdapters1(uint index, out IDXGIAdapter1 adapter);
+            [PreserveSig] bool IsCurrent();
+        }
+
+        [ComImport, Guid("29038f61-3839-4626-91fd-086879011a05"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IDXGIAdapter1
+        {
+            void SetPrivateData(); void SetPrivateDataInterface(); void GetPrivateData(); void GetParent();
+            void EnumOutputs(); void GetDesc(); void CheckInterfaceSupport();
+            [PreserveSig] int GetDesc1(out AdapterDesc1 desc);
+        }
+
+        static class Pdh
+        {
+            public const uint FormatDouble = 0x00000200 | 0x00008000; // PDH_FMT_DOUBLE | PDH_FMT_NOCAP100
+            public const int MoreData = unchecked((int)0x800007D2);
+
+            [DllImport("pdh.dll", CharSet = CharSet.Unicode)] public static extern int PdhOpenQuery(string source, IntPtr user, out IntPtr query);
+            [DllImport("pdh.dll", CharSet = CharSet.Unicode)] public static extern int PdhAddEnglishCounter(IntPtr query, string path, IntPtr user, out IntPtr counter);
+            [DllImport("pdh.dll")] public static extern int PdhCollectQueryData(IntPtr query);
+            [DllImport("pdh.dll", CharSet = CharSet.Unicode)] public static extern int PdhGetFormattedCounterArray(IntPtr counter, uint format, ref uint size, out uint count, IntPtr buffer);
+            [DllImport("pdh.dll")] public static extern int PdhCloseQuery(IntPtr query);
         }
     }
 

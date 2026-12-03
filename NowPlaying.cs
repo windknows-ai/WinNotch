@@ -1,12 +1,11 @@
 // Now Playing in the notch:
 //
-//   * Header item ("Media"): the cover, the title (scrolling when it doesn't fit) and four level
-//     bars that move with what's actually coming out of the speakers. A short click on it plays
-//     or pauses; a long press drags it like any other group.
-//   * A live activity when the track changes: cover, title and artist for a few seconds.
-//   * A detail card: large cover (click to bring the player forward), title, artist · album,
-//     progress (draggable when the player allows seeking), previous / play-pause / next, and
-//     when several apps have media, a chip for each to pick which one the card controls.
+//   * Header item ("Media"): cover, title (scrolling when it doesn't fit), previous / play-pause /
+//     next, and four level bars that move with what's coming out of the speakers. A click on the
+//     cover or title opens the music view; a long press drags the item like any other group.
+//   * A live activity when the track changes: the cover scales in, the new title slides up as the
+//     old one slides away, and a thin line in the cover's color shows how far the track is.
+//   * The music view (MusicView.cs): its own panel, opened from the header item or Ctrl+Alt+M.
 //
 // Scrolling, level bars and progress animate at 30 fps from their own timer, and only while
 // they're on screen and something plays; the rest of the time Now Playing costs nothing.
@@ -23,8 +22,8 @@ namespace WinNotch
     {
         readonly MediaWatcher media = new MediaWatcher();
         readonly Timer mediaTimer = new Timer { Interval = 33 };
-        string selectedMedia;        // picked in the detail card; null follows Windows' current session
-        string lastTrackKey;
+        string selectedMedia;        // picked in the music view; null follows Windows' current session
+        string lastTrackKey, lastTrackPlayer;
         bool mediaPrimed;
         List<MediaSource> demoSources;
 
@@ -33,15 +32,16 @@ namespace WinNotch
         double marqueeStart;
         readonly float[] levels = new float[4];
 
-        // Clicks in the detail view: regions recorded as the cards draw.
+        // Clicks: regions recorded as things draw (the music view, the header's media buttons).
         readonly List<KeyValuePair<RectangleF, Action<PointF>>> detailHits = new List<KeyValuePair<RectangleF, Action<PointF>>>();
+        readonly List<KeyValuePair<RectangleF, Action<PointF>>> headerHits = new List<KeyValuePair<RectangleF, Action<PointF>>>();
         MediaSource seekSource;
         bool seeking;
         RectangleF seekBar;
         float seekFraction;
         double seekShownUntil;
 
-        const float MediaTitleW = 140f, MediaCardMinW = 340f;
+        const float MediaTitleW = 118f;
         const string IconMusic = "", IconPlay = "", IconPause = "", IconPrevious = "", IconNext = "";
 
         void StartMedia()
@@ -57,8 +57,8 @@ namespace WinNotch
 
         List<MediaSource> MediaSources { get { return demoSources ?? media.Sources; } }
 
-        /// What the notch shows: the source picked in the card, else the one Windows' media keys
-        /// control, else whichever is playing, else any with a track.
+        /// What the notch shows: the source picked in the music view, else the one Windows' media
+        /// keys control, else whichever is playing, else any with a track.
         MediaSource NowPlaying
         {
             get
@@ -79,12 +79,24 @@ namespace WinNotch
         void OnMediaChanged()
         {
             var now = NowPlaying;
-            string key = now != null && now.HasTrack ? now.Id + "\n" + now.Title + "\n" + now.Artist : null;
-            if (key != null && key != lastTrackKey)
+            if (now != null && now.HasTrack)
             {
-                // A new track (not the first look at what was already playing, and not a pause).
-                if (mediaPrimed && now.Playing && LiveOn(LiveKind.Media)) ShowSongActivity(now);
-                lastTrackKey = key;
+                string track = now.Title + "\n" + now.Artist;
+                // A new track in the same player always counts, whatever its state at this
+                // instant (players pass through "changing" or "paused" while they switch, which
+                // used to hide the popup). Another player counts once it's actually playing.
+                bool samePlayer = now.Id == lastTrackPlayer;
+                bool changed = samePlayer ? track != lastTrackKey : now.Playing;
+                if (changed && mediaPrimed && LiveOn(LiveKind.Media) && !MusicShowing)
+                {
+                    Program.Log("media: track changed (" + (samePlayer ? "same player" : "another player") + ")");
+                    ShowSongActivity(now);
+                }
+                if (samePlayer || now.Playing || lastTrackPlayer == null)
+                {
+                    lastTrackPlayer = now.Id;
+                    lastTrackKey = track;
+                }
             }
             mediaPrimed = true;
             if (seeking) return;
@@ -98,13 +110,13 @@ namespace WinNotch
         {
             var now = NowPlaying;
             bool open = p > 0.9;
-            bool headerShows = open && Shows(Item.Media) && activityMix < 1 && dp < 0.05;
-            bool cardShows = dp > 0.5 && Shows(Item.Media);
-            bool songShows = open && activity != null && activity.Key == "song" && activityMix > 0;
-            if (!headerShows && !cardShows && !songShows) return false;
+            bool headerShows = open && Shows(Item.Media) && (IslandMode || activityMix < 1) && dp < 0.05;
+            bool musicShows = MusicShowing && dp > 0.5;
+            bool songShows = open && activity != null && activity.Key == "song" && (activityMix > 0 || islandMix > 0);
+            if (!headerShows && !musicShows && !songShows) return false;
             bool playing = now != null && now.Playing;
             bool scrolling = headerShows && marqueeText != null && Measure(marqueeText, fontValue) > MediaTitleW * scale;
-            return playing || scrolling || seeking || LevelsMoving();
+            return playing || scrolling || seeking || volumeDragging || LevelsMoving();
         }
 
         bool LevelsMoving()
@@ -138,13 +150,15 @@ namespace WinNotch
 
         // MARK: Header item
 
-        /// Cover, title and level bars, in fixed widths so nothing around them shifts.
+        /// Cover, title, transport buttons and level bars, in fixed widths so nothing around them
+        /// shifts. The buttons work with a click; the cover and title open the music view.
         int DrawMediaGroup(int x, int bottom, float alpha, bool draw)
         {
             float s = scale;
             var now = NowPlaying;
+            int start = x;
             int cover = (int)Math.Round(20 * s);
-            if (draw) DrawCover(now, x, (bottom - cover) / 2f, cover, 4.5f * s, alpha);
+            if (draw) DrawCover(now, x, (bottom - cover) / 2f, cover, 5f * s, alpha);
             x += cover + (int)Math.Round(8 * s);
 
             int slot = (int)Math.Round(MediaTitleW * s);
@@ -152,15 +166,63 @@ namespace WinNotch
             if (draw)
             {
                 bool idle = now == null || !now.HasTrack;
-                DrawScrolling(title, idle ? fontLabel : fontValue, idle ? 140 : 255, alpha, x, slot, bottom);
+                // (A short click on the cover or title opens the music view: see OnRelease. It
+                // isn't taken on press, so a long press can still drag the item.)
+                DrawScrolling(title, idle ? fontLabel : fontValue, idle ? 140 : 245, alpha, x, slot, bottom);
             }
             else Ink(x + Math.Min(slot, Measure(title, fontValue)));
-            x += slot + (int)Math.Round(8 * s);
+            x += slot + (int)Math.Round(6 * s);
+
+            // Previous, play-pause, next: small glyphs, each with a generous target.
+            int step = (int)Math.Round(22 * s);
+            bool hasTrack = now != null && now.HasTrack;
+            string[] glyphs = { IconPrevious, now != null && now.Playing ? IconPause : IconPlay, IconNext };
+            for (int i = 0; i < 3; i++)
+            {
+                int center = x + step / 2;
+                bool enabled = hasTrack && (i == 0 ? now.CanPrevious : i == 2 ? now.CanNext : now.CanPlayPause);
+                if (draw)
+                {
+                    PutColored(glyphs[i], iconFont, enabled ? Color.FromArgb(230, 230, 230) : Color.FromArgb(85, 85, 85), alpha, center, bottom, 0);
+                    if (enabled)
+                    {
+                        int which = i;
+                        AddHeaderHit(new RectangleF(x, rowOffset, step, bottom), pt =>
+                        {
+                            var source = NowPlaying;
+                            if (source == null) return;
+                            if (which == 0) media.Previous(source.Id);
+                            else if (which == 2) media.Next(source.Id);
+                            else TogglePlay(source);
+                        });
+                    }
+                }
+                x += step;
+            }
+            x += (int)Math.Round(6 * s);
 
             int barsW = (int)Math.Round(17 * s);
             if (draw) DrawLevels(x, bottom, barsW, (int)Math.Round(14 * s), now != null ? now.Accent : Color.White, alpha, now != null && now.Playing);
             Ink(x + barsW);
             return x + barsW;
+        }
+
+        void AddHeaderHit(RectangleF rect, Action<PointF> action)
+        {
+            headerHits.Add(new KeyValuePair<RectangleF, Action<PointF>>(rect, action));
+        }
+
+        /// A press on the open notch's header. True if it landed on a button.
+        bool OnHeaderPress(Point point)
+        {
+            for (int i = headerHits.Count - 1; i >= 0; i--)
+                if (headerHits[i].Key.Contains(point))
+                {
+                    headerHits[i].Value(point);
+                    StartAnimation();
+                    return true;
+                }
+            return false;
         }
 
         /// Text in a fixed slot; if it's too long it scrolls (after a pause at the start), with
@@ -196,7 +258,7 @@ namespace WinNotch
                     cg.FillRectangle(left, x, 0, fade, bottom);
         }
 
-        void DrawLevels(int x, int bottom, int width, int height, Color color, float alpha, bool playing)
+        void DrawLevels(float x, float bottom, float width, float height, Color color, float alpha, bool playing, float top = 0)
         {
             float s = scale;
             float barW = Math.Max(2, (float)Math.Round(2.6 * s)), gap = (width - 4 * barW) / 3;
@@ -205,7 +267,7 @@ namespace WinNotch
                 for (int i = 0; i < 4; i++)
                 {
                     float h = min + (height - min) * Math.Max(0, Math.Min(1, levels[i]));
-                    using (var path = RoundRect(new RectangleF(x + i * (barW + gap), (bottom - h) / 2f, barW, h), barW / 2))
+                    using (var path = RoundRect(new RectangleF(x + i * (barW + gap), top + (bottom - top - h) / 2f, barW, h), barW / 2))
                         cg.FillPath(brush, path);
                 }
         }
@@ -213,6 +275,7 @@ namespace WinNotch
         /// The cover in a rounded square, or a music note when there's none.
         void DrawCover(MediaSource source, float x, float y, float size, float radius, float alpha)
         {
+            if (size < 2) return;
             var rect = new RectangleF(x, y, size, size);
             using (var path = RoundRect(rect, radius))
             {
@@ -223,6 +286,7 @@ namespace WinNotch
                     using (var brush = new TextureBrush(scaled))
                     {
                         brush.TranslateTransform(x, y);
+                        brush.ScaleTransform(size / scaled.Width, size / scaled.Height);
                         cg.FillPath(brush, path);
                     }
                     if (alpha < 1)
@@ -232,67 +296,134 @@ namespace WinNotch
                 else
                 {
                     using (var fill = new SolidBrush(Gray(44, alpha))) cg.FillPath(fill, path);
-                    PutColored(IconMusic, iconFont, Color.FromArgb(150, 150, 150), alpha, (int)Math.Round(x + size / 2), (int)Math.Round(y + size), 0, (int)Math.Round(y));
+                    PutColored(IconMusic, size > 40 * scale ? mediaIconFont : iconFont, Color.FromArgb(150, 150, 150), alpha,
+                        (int)Math.Round(x + size / 2), (int)Math.Round(y + size) - rowOffset, 0, (int)Math.Round(y) - rowOffset);
                 }
             }
         }
 
-        Bitmap scaledArtSource, scaledArt;
-        Bitmap scaledArtSource2, scaledArt2;
+        readonly Dictionary<string, Bitmap> scaledArts = new Dictionary<string, Bitmap>();
+        Bitmap scaledArtsFor;
 
-        /// The cover at a pixel size, cached (two sizes: header/activity and card).
+        /// The cover at a pixel size, cached per size for the current cover.
         Bitmap ScaledArt(Bitmap art, int size)
         {
-            if (scaledArtSource == art && scaledArt != null && scaledArt.Width == size) return scaledArt;
-            if (scaledArtSource2 == art && scaledArt2 != null && scaledArt2.Width == size) return scaledArt2;
-            var scaled = new Bitmap(size, size);
+            if (art != scaledArtsFor)
+            {
+                foreach (var old in scaledArts.Values) old.Dispose();
+                scaledArts.Clear();
+                scaledArtsFor = art;
+            }
+            size = Math.Max(1, size);
+            string key = size.ToString();
+            Bitmap scaled;
+            if (scaledArts.TryGetValue(key, out scaled)) return scaled;
+            scaled = new Bitmap(size, size);
             using (var g = Graphics.FromImage(scaled))
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.DrawImage(art, 0, 0, size, size);
             }
-            // Keep the newest two.
-            if (scaledArt2 != null) scaledArt2.Dispose();
-            scaledArtSource2 = scaledArtSource;
-            scaledArt2 = scaledArt;
-            scaledArtSource = art;
-            scaledArt = scaled;
+            if (scaledArts.Count > 6) { foreach (var old in scaledArts.Values) old.Dispose(); scaledArts.Clear(); }
+            scaledArts[key] = scaled;
             return scaled;
         }
 
         // MARK: Song-change activity
 
+        /// The track that was on screen in the last song popup, so a quick skip can animate from it.
+        string songShownTitle, songShownArtist;
+        Bitmap songShownArt;
+
         void ShowSongActivity(MediaSource source)
         {
             float s = scale;
-            string title = source.Title, artist = source.Artist;
-            float text = Math.Max(Measure(title, fontValue), Measure(artist, fontLabel)) / s;
-            ShowActivity(new Activity
+            // If a song popup is already up (skipping quickly), the old track slides away.
+            bool replacing = activity != null && activity.Key == "song" && ActivityVisible;
+            string fromTitle = replacing ? songShownTitle : null, fromArtist = songShownArtist;
+            Bitmap fromArt = songShownArt;
+            string id = source.Id, title = source.Title, artist = source.Artist;
+            songShownTitle = title;
+            songShownArtist = artist;
+            songShownArt = source.Art;
+
+            var popup = new Activity { Key = "song", Priority = 1, Duration = 3.4, Realtime = true, AnimateFor = 0.7, Width = 340 };
+            popup.Draw = (l, r, b, a) =>
             {
-                Key = "song", Priority = 1, Duration = 3.2, Realtime = true,
-                Width = Math.Max(260, Math.Min(460, text + 120)),
-                Draw = (l, r, b, a) =>
-                {
-                    int cover = (int)Math.Round(24 * s);
-                    int x = l + (int)Math.Round(2 * s);
-                    DrawCover(source, x, (b - cover) / 2f, cover, 5.5f * s, a);
-                    x += cover + (int)Math.Round(10 * s);
-                    int barsW = (int)Math.Round(17 * s);
-                    int barsX = r - barsW - (int)Math.Round(4 * s);
-                    DrawLevels(barsX, b, barsW, (int)Math.Round(14 * s), source.Accent, a, source.Playing);
-                    // Title, then the artist in grey; whatever doesn't fit is cut short.
-                    int room = barsX - (int)Math.Round(10 * s) - x;
-                    string t = Fit(title, fontValue, room);
-                    int end = PutText(t, fontValue, 255, a, x, b, -1, true);
-                    if (artist.Length > 0 && t == title)
-                    {
-                        int left = barsX - (int)Math.Round(10 * s) - end - (int)Math.Round(8 * s);
-                        if (left > Measure("…", fontLabel) * 3)
-                            PutText(Fit(artist, fontLabel, left), fontLabel, 150, a, end + (int)Math.Round(8 * s), b, -1, true);
-                    }
-                },
-            });
+                // The live session if it's still the same track (its cover may arrive late).
+                var live = NowPlaying;
+                var shown = live != null && live.Id == id && live.Title == title ? live : source;
+                if (shown.Art != null) songShownArt = shown.Art;
+                DrawSongPopup(shown, fromTitle, fromArtist, fromArt, Now - popup.Started, l, r, b, a);
+            };
+            ShowActivity(popup);
+        }
+
+        static float EaseOut(double t) { t = Math.Max(0, Math.Min(1, t)); return (float)(1 - Math.Pow(1 - t, 3)); }
+        /// Ease-out with a little overshoot, for the cover's pop.
+        static float EaseBack(double t)
+        {
+            t = Math.Max(0, Math.Min(1, t));
+            double c = 1.6, u = t - 1;
+            return (float)(1 + (c + 1) * u * u * u + c * u * u);
+        }
+
+        void DrawSongPopup(MediaSource now, string fromTitle, string fromArtist, Bitmap fromArt, double t, int l, int r, int b, float a)
+        {
+            float s = scale;
+            int coverSize = (int)Math.Round(24 * s);
+            float coverX = l + 2 * s, coverY = (b - coverSize) / 2f;
+
+            // Cover: pops in from 60% with a slight overshoot.
+            float pop = EaseBack(t / 0.42);
+            float size = coverSize * (0.6f + 0.4f * pop);
+            DrawCover(now, coverX + (coverSize - size) / 2, coverY + (coverSize - size) / 2, size, 6 * s * size / coverSize, a * Math.Min(1, (float)(t / 0.15)));
+
+            int textX = l + coverSize + (int)Math.Round(12 * s);
+            int barsW = (int)Math.Round(17 * s);
+            int barsX = r - barsW - (int)Math.Round(4 * s);
+            int room = barsX - (int)Math.Round(12 * s) - textX;
+
+            // Text: the new track rises into place (title first, then the artist); a previous one
+            // rises out above it.
+            cg.Flush(FlushIntention.Sync);
+            Native.IntersectClipRect(contentDc, textX, rowOffset, barsX - (int)Math.Round(6 * s), b + rowOffset);
+            float rise = 9 * s;
+            if (fromTitle != null && t < 0.3)
+            {
+                float out1 = EaseOut(t / 0.28);
+                DrawSongLine(fromTitle, fromArtist, textX, room, b, (int)Math.Round(-rise * out1), a * (1 - out1));
+            }
+            float in1 = EaseOut((t - 0.06) / 0.38);
+            DrawSongLine(now.Title, null, textX, room, b, (int)Math.Round(rise * (1 - in1)), a * in1);
+            Native.SelectClipRgn(contentDc, IntPtr.Zero);
+            float in2 = EaseOut((t - 0.16) / 0.38);
+            int titleEnd = textX + Math.Min(room, Measure(Fit(now.Title, fontValue, room), fontValue));
+            int artistRoom = barsX - (int)Math.Round(12 * s) - titleEnd - (int)Math.Round(8 * s);
+            if (now.Artist.Length > 0 && artistRoom > Measure("…", fontLabel) * 3)
+            {
+                cg.Flush(FlushIntention.Sync);
+                Native.IntersectClipRect(contentDc, textX, rowOffset, barsX - (int)Math.Round(6 * s), b + rowOffset);
+                PutText(Fit(now.Artist, fontLabel, artistRoom), fontLabel, 150, a * in2, titleEnd + (int)Math.Round(8 * s), b + (int)Math.Round(rise * (1 - in2)), -1, true, (int)Math.Round(rise * (1 - in2)));
+                Native.SelectClipRgn(contentDc, IntPtr.Zero);
+            }
+
+            // Level bars, and a thin progress line along the bottom in the cover's color.
+            DrawLevels(barsX, b, barsW, (int)Math.Round(14 * s), now.Accent, a * EaseOut((t - 0.2) / 0.3), now.Playing);
+            if (now.Duration > TimeSpan.Zero)
+            {
+                float fraction = (float)Math.Max(0, Math.Min(1, now.PositionNow.TotalSeconds / now.Duration.TotalSeconds));
+                float lineY = b - 2.2f * s, lineW = (r - textX) * EaseOut((t - 0.25) / 0.4);
+                using (var track = new SolidBrush(Gray(38, a))) cg.FillRectangle(track, textX, lineY, lineW, 1.4f * s);
+                using (var fill = new SolidBrush(Dim(now.Accent, a))) cg.FillRectangle(fill, textX, lineY, lineW * fraction, 1.4f * s);
+            }
+        }
+
+        void DrawSongLine(string title, string artist, int x, int room, int bottom, int dy, float alpha)
+        {
+            if (alpha <= 0.01f) return;
+            PutText(Fit(title, fontValue, room), fontValue, 255, alpha, x, bottom + dy, -1, true, dy);
         }
 
         /// The text, cut short with an ellipsis to fit width.
@@ -307,210 +438,11 @@ namespace WinNotch
             return "";
         }
 
-        // MARK: Detail card
-
-        void DrawMediaCard(RectangleF r, float alpha)
-        {
-            float s = scale, pad = CardPad * s;
-            var now = NowPlaying;
-            float cover = r.Height - 2 * pad;
-            float cx = r.X + pad, cy = r.Y + pad;
-            DrawCover(now, cx, cy, cover, 8 * s, alpha);
-            if (now != null) AddHit(new RectangleF(cx, cy, cover, cover), pt => MediaWatcher.Activate(now.AppId), "cover");
-
-            int x = (int)Math.Round(cx + cover + 12 * s), right = (int)Math.Round(r.Right - pad);
-            if (now == null || !now.HasTrack)
-            {
-                PutText(now == null ? "Nothing playing" : now.AppName, fontValue, 160, alpha, x, (int)Math.Round(r.Y + r.Height / 2), -1, true, (int)Math.Round(r.Y));
-                DrawSourceChips(right, (int)Math.Round(r.Y + pad), alpha);
-                return;
-            }
-
-            // Title (and source chips beside it), then artist · album.
-            int chipsLeft = DrawSourceChips(right, (int)Math.Round(r.Y + pad), alpha);
-            int titleTop = (int)Math.Round(r.Y + pad - 2 * s), titleBottom = titleTop + (int)Math.Round(22 * s);
-            PutText(Fit(now.Title, fontTime, chipsLeft - (int)Math.Round(8 * s) - x), fontTime, 255, alpha, x, titleBottom, -1, true, titleTop);
-            string by = now.Artist + (now.Album.Length > 0 && now.Album != now.Title ? "  ·  " + now.Album : "");
-            int byBottom = titleBottom + (int)Math.Round(17 * s);
-            PutText(Fit(by, fontLabel, right - x), fontLabel, 150, alpha, x, byBottom, -1, true, titleBottom);
-
-            // Progress: elapsed, bar, total.
-            int barTop = byBottom + (int)Math.Round(8 * s), barBottom = barTop + (int)Math.Round(16 * s);
-            var duration = now.Duration;
-            bool timed = duration > TimeSpan.Zero;
-            float fraction = timed ? (float)(now.PositionNow.TotalSeconds / duration.TotalSeconds) : 0;
-            if (seeking || Now < seekShownUntil) fraction = seekFraction;
-            string elapsed = timed ? Clock(TimeSpan.FromSeconds(fraction * duration.TotalSeconds)) : "";
-            string total = timed ? Clock(duration) : "";
-            int timeW = Measure("88:88", fontLabel);
-            PutText(elapsed, fontLabel, 150, alpha, x + timeW, barBottom, 1, true, barTop);
-            PutText(total, fontLabel, 150, alpha, right, barBottom, 1, true, barTop);
-            float bx = x + timeW + 8 * s, bw = right - timeW - 8 * s - bx;
-            float bh = Math.Max(3, (float)Math.Round(4 * s)), by2 = (barTop + barBottom) / 2f - bh / 2;
-            using (var track = new SolidBrush(Gray(60, alpha)))
-            using (var path = RoundRect(new RectangleF(bx, by2, bw, bh), bh / 2)) cg.FillPath(track, path);
-            if (timed && fraction > 0)
-                using (var fill = new SolidBrush(Dim(now.CanSeek ? now.Accent : Color.FromArgb(200, 200, 200), alpha)))
-                using (var path = RoundRect(new RectangleF(bx, by2, Math.Max(bh, bw * Math.Min(1, fraction)), bh), bh / 2)) cg.FillPath(fill, path);
-            if (timed && now.CanSeek)
-            {
-                // A knob shows it can be dragged.
-                float knob = 10 * s, kx = bx + bw * Math.Min(1, fraction);
-                using (var dot = new SolidBrush(Dim(Color.White, alpha)))
-                    cg.FillEllipse(dot, kx - knob / 2, by2 + bh / 2 - knob / 2, knob, knob);
-                seekBar = new RectangleF(bx, by2, bw, bh);
-                AddHit(new RectangleF(bx - 6 * s, barTop, bw + 12 * s, barBottom - barTop), BeginSeek, "seek");
-            }
-
-            // Buttons.
-            int buttonsTop = barBottom + (int)Math.Round(4 * s), buttonsBottom = (int)Math.Round(r.Bottom - pad + 2 * s);
-            int center = (x + right) / 2, spacing = (int)Math.Round(46 * s);
-            MediaButton(IconPrevious, center - spacing, buttonsTop, buttonsBottom, now.CanPrevious, alpha, () => media.Previous(now.Id));
-            MediaButton(now.Playing ? IconPause : IconPlay, center, buttonsTop, buttonsBottom, now.CanPlayPause, alpha, () => TogglePlay(now));
-            MediaButton(IconNext, center + spacing, buttonsTop, buttonsBottom, now.CanNext, alpha, () => media.Next(now.Id));
-        }
-
-        void MediaButton(string glyph, int center, int top, int bottom, bool enabled, float alpha, Action action)
-        {
-            float s = scale;
-            PutColored(glyph, mediaIconFont, enabled ? Color.White : Color.FromArgb(90, 90, 90), alpha, center, bottom, 0, top);
-            if (enabled)
-            {
-                int half = (int)Math.Round(18 * s);
-                AddHit(new RectangleF(center - half, top, 2 * half, bottom - top), pt => action(),
-                    glyph == IconPrevious ? "previous" : glyph == IconNext ? "next" : "playpause");
-            }
-        }
-
-        /// A chip per app with media when there's more than one; the shown one is ringed.
-        /// Returns where they start (or `right` when there are none).
-        int DrawSourceChips(int right, int top, float alpha)
-        {
-            var sources = MediaSources;
-            if (sources.Count < 2) return right;
-            float s = scale;
-            int size = (int)Math.Round(18 * s), gap = (int)Math.Round(6 * s);
-            var shown = NowPlaying;
-            int x = right;
-            for (int i = sources.Count - 1; i >= 0; i--)
-            {
-                var source = sources[i];
-                x -= size;
-                var rect = new RectangleF(x, top, size, size);
-                using (var path = RoundRect(rect, 5 * s))
-                {
-                    if (source.AppIcon != null)
-                    {
-                        using (var brush = new TextureBrush(ScaledIcon(source.AppIcon, size)))
-                        {
-                            brush.TranslateTransform(x, top);
-                            cg.FillPath(brush, path);
-                        }
-                    }
-                    else
-                    {
-                        using (var fill = new SolidBrush(Gray(60, alpha))) cg.FillPath(fill, path);
-                        PutText(source.AppName.Length > 0 ? source.AppName.Substring(0, 1).ToUpperInvariant() : "?", fontLabel, 230, alpha, x + size / 2, top + size, 0, true, top);
-                    }
-                    bool isShown = shown != null && source.Id == shown.Id;
-                    using (var ring = new Pen(isShown ? Dim(Color.White, alpha) : Gray(70, alpha), isShown ? 1.6f * s : 1f))
-                        cg.DrawPath(ring, path);
-                }
-                if (source.Playing)
-                    using (var dot = new SolidBrush(Dim(Green, alpha)))
-                        cg.FillEllipse(dot, x + size - 5 * s, top + size - 5 * s, 6 * s, 6 * s);
-                string id = source.Id;
-                AddHit(rect, pt => { selectedMedia = id; Render(); }, "source:" + id);
-                x -= gap;
-            }
-            return x;
-        }
-
-        readonly Dictionary<Bitmap, Bitmap> scaledIcons = new Dictionary<Bitmap, Bitmap>();
-
-        Bitmap ScaledIcon(Bitmap icon, int size)
-        {
-            Bitmap scaled;
-            if (scaledIcons.TryGetValue(icon, out scaled) && scaled.Width == size) return scaled;
-            scaled = new Bitmap(size, size);
-            using (var g = Graphics.FromImage(scaled))
-            {
-                g.Clear(Color.FromArgb(44, 44, 44));
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(icon, 0, 0, size, size);
-            }
-            scaledIcons[icon] = scaled;
-            return scaled;
-        }
-
         static string Clock(TimeSpan t)
         {
+            if (t < TimeSpan.Zero) t = TimeSpan.Zero;
             return t.TotalHours >= 1 ? ((int)t.TotalHours) + ":" + t.Minutes.ToString("00") + ":" + t.Seconds.ToString("00")
                 : ((int)t.TotalMinutes) + ":" + t.Seconds.ToString("00");
-        }
-
-        // MARK: Clicks
-
-        readonly List<string> detailHitNames = new List<string>();
-        string loggedHits;
-
-        void AddHit(RectangleF rect, Action<PointF> action, string name)
-        {
-            detailHits.Add(new KeyValuePair<RectangleF, Action<PointF>>(rect, action));
-            if (!Program.Debug) return;
-            // Logged once per layout, so tests know where each clickable part is.
-            detailHitNames.Add(name + "@" + (int)(rect.X + rect.Width / 2) + "," + (int)(rect.Y + rect.Height / 2));
-            if (name != "next") return;
-            string all = string.Join(" ", detailHitNames.ToArray());
-            if (all == loggedHits) return;
-            loggedHits = all;
-            Program.Log("hits: " + all);
-        }
-
-        /// A press in the open detail view. True if it landed on something.
-        bool OnDetailPress(Point point)
-        {
-            Program.Log("detail: press at " + point + ", " + detailHits.Count + " clickable parts");
-            for (int i = detailHits.Count - 1; i >= 0; i--)
-                if (detailHits[i].Key.Contains(point))
-                {
-                    detailHits[i].Value(point);
-                    StartAnimation();
-                    return true;
-                }
-            return false;
-        }
-
-        void BeginSeek(PointF point)
-        {
-            seekSource = NowPlaying;
-            seeking = true;
-            Capture = true;
-            MoveSeek(point.X);
-        }
-
-        void MoveSeek(float x)
-        {
-            seekFraction = seekBar.Width > 0 ? Math.Max(0, Math.Min(1, (x - seekBar.X) / seekBar.Width)) : 0;
-            Render();
-        }
-
-        void EndSeek()
-        {
-            seeking = false;
-            Capture = false;
-            var now = NowPlaying;
-            var original = seekSource;
-            seekSource = null;
-            if (now != null && original != null && now.Id == original.Id && now.Title == original.Title
-                && now.Artist == original.Artist && now.Album == original.Album && now.CanSeek && now.Duration > TimeSpan.Zero)
-            {
-                var position = TimeSpan.FromSeconds(seekFraction * now.Duration.TotalSeconds);
-                Program.Log("media: seek to " + Clock(position));
-                if (Program.MediaDemo) { now.Position = position; now.Read = DateTime.UtcNow; }
-                else media.Seek(now.Id, position);
-                seekShownUntil = Now + 1.5; // until the player reports the new position
-            }
         }
 
         void TogglePlay(MediaSource source)
@@ -537,6 +469,13 @@ namespace WinNotch
                 using (var hills = new SolidBrush(Color.FromArgb(34, 18, 64)))
                     g.FillPolygon(hills, new[] { new Point(0, 256), new Point(0, 180), new Point(70, 150), new Point(140, 190), new Point(210, 140), new Point(256, 165), new Point(256, 256) });
             }
+            var art2 = new Bitmap(256, 256);
+            using (var g = Graphics.FromImage(art2))
+            {
+                using (var bg = new LinearGradientBrush(new Rectangle(0, 0, 256, 256), Color.FromArgb(20, 70, 80), Color.FromArgb(120, 200, 170), 120f))
+                    g.FillRectangle(bg, 0, 0, 256, 256);
+                using (var cup = new SolidBrush(Color.FromArgb(240, 230, 210))) g.FillRectangle(cup, 86, 110, 84, 70);
+            }
             var music = new MediaSource
             {
                 Id = "demo.music", AppId = "demo.music", AppName = "Music",
@@ -548,6 +487,7 @@ namespace WinNotch
             var video = new MediaSource
             {
                 Id = "demo.video", AppId = "demo.video", AppName = "Browser", Title = "Coffee shop jazz", Artist = "Lo-fi radio",
+                Art = art2, Accent = Color.FromArgb(110, 210, 180),
                 Playing = false, Duration = TimeSpan.FromMinutes(42), Position = TimeSpan.FromMinutes(12), Read = DateTime.UtcNow,
                 CanPlayPause = true,
             };

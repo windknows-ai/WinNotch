@@ -125,6 +125,7 @@ namespace WinNotch
         void OnVolume(float level, bool muted)
         {
             if (!LiveOn(LiveKind.Volume)) return;
+            if (MusicShowing) { Render(); return; } // the music view's own volume bar shows it
             ShowActivity(new Activity
             {
                 Key = "volume", Priority = 1, Duration = 1.6, Realtime = true, Width = 250,

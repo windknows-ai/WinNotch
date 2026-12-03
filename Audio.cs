@@ -133,6 +133,18 @@ namespace WinNotch
             catch { return 0; }
         }
 
+        /// Sets the default output's volume, 0..1 (the music view's slider).
+        public void SetVolume(float level)
+        {
+            if (output == null) return;
+            try
+            {
+                var context = Guid.Empty;
+                output.SetMasterVolumeLevelScalar(Math.Max(0, Math.Min(1, level)), ref context);
+            }
+            catch { }
+        }
+
         // AUDIO_VOLUME_NOTIFICATION_DATA: guidEventContext (16), bMuted (4), fMasterVolume (4), ...
         void OnOutput(IntPtr data)
         {

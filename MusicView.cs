@@ -1,0 +1,376 @@
+// The music view: Now Playing on a page of its own, below the header, instead of a card among the
+// charts. Opened with a click on the header's Media item (closes again when the pointer leaves,
+// like the charts) or with Ctrl+Alt+M (stays until pressed again).
+//
+// Laid out after Bubble's player: a large cover with the app's icon on it; title, artist and
+// album; a thin progress bar with elapsed and remaining time; large solid transport controls;
+// a volume bar; and, when several apps have media, a column of their covers to switch between.
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+
+namespace WinNotch
+{
+    enum DetailPage { Charts, Music }
+
+    sealed partial class NotchWindow
+    {
+        const float MusicH = 160f, MusicW = 600f;
+
+        DetailPage detailPage = DetailPage.Charts;
+        DetailPage? pendingPage;
+        bool pendingPin;
+        /// Opened by the shortcut: stays until it's pressed again.
+        bool musicPinned;
+        bool volumeDragging, musicTestShown;
+        RectangleF volumeBar;
+        float volumeFraction;
+
+        bool musicOpen { get { return detailPage == DetailPage.Music && dTarget > 0.5; } }
+        bool MusicShowing { get { return detailPage == DetailPage.Music && (dTarget > 0.5 || dp > 0.05); } }
+        float DetailHeight { get { return detailPage == DetailPage.Music ? MusicH : DetailH; } }
+        /// Whether the open detail stays when the pointer leaves.
+        bool KeepDetail { get { return detailPage == DetailPage.Music ? musicPinned : mode == NotchMode.AlwaysDetail; } }
+
+        /// pinned: from the shortcut (stays); otherwise from a click (closes when left).
+        void OpenMusic(bool pinned)
+        {
+            if (musicOpen) { musicPinned |= pinned; return; }
+            if (dTarget > 0.5 || dp > 0.05)
+            {
+                // The charts are open: fold them away first, then open the music view.
+                pendingPage = DetailPage.Music;
+                pendingPin = pinned;
+                SetDetail(false);
+                return;
+            }
+            detailPage = DetailPage.Music;
+            musicPinned = pinned;
+            UpdateTargetWidth();
+            SetDetail(true);
+            Evaluate();
+            Program.Log("music: open" + (pinned ? " (pinned)" : ""));
+        }
+
+        void CloseMusic()
+        {
+            musicPinned = false;
+            if (musicOpen) SetDetail(false);
+            Evaluate();
+            Program.Log("music: closed");
+        }
+
+        /// The second shortcut.
+        void ToggleMusic()
+        {
+            if (musicOpen) CloseMusic();
+            else OpenMusic(true);
+        }
+
+        /// From Frame: once the detail has folded away, switch pages (and open the next one).
+        void SettlePages()
+        {
+            if (dTarget > 0.5 || dp > 0.02) return;
+            if (pendingPage.HasValue)
+            {
+                detailPage = pendingPage.Value;
+                musicPinned = pendingPin;
+                pendingPage = null;
+                UpdateTargetWidth();
+                SetDetail(true);
+            }
+            else if (detailPage == DetailPage.Music)
+            {
+                detailPage = DetailPage.Charts;
+                musicPinned = false;
+                UpdateTargetWidth();
+            }
+        }
+
+        // MARK: Drawing
+
+        void DrawMusicView(float x0, float w, float h, float rt, float alpha)
+        {
+            float s = scale;
+            var now = NowPlaying;
+            float top = NotchH * s + 6 * s, bottom = h - 16 * s;
+            float left = x0 + rt + 16 * s, right = x0 + w - rt - 16 * s;
+            float panel = bottom - top;
+            if (panel < 40 * s || right - left < 200 * s) return;
+
+            // Cover, with the player's icon in its corner.
+            float cover = panel;
+            DrawCover(now, left, top, cover, 12 * s, alpha);
+            if (now != null)
+            {
+                string appId = now.AppId;
+                AddHit(new RectangleF(left, top, cover, cover), pt => MediaWatcher.Activate(appId), "cover");
+            }
+            if (now != null && now.AppIcon != null)
+            {
+                float badge = 22 * s, bx = left + cover - badge - 5 * s, by = top + cover - badge - 5 * s;
+                using (var path = RoundRect(new RectangleF(bx, by, badge, badge), 6 * s))
+                {
+                    using (var brush = new TextureBrush(ScaledIcon(now.AppIcon, (int)Math.Round(badge))))
+                    {
+                        brush.TranslateTransform(bx, by);
+                        cg.FillPath(brush, path);
+                    }
+                    using (var ring = new Pen(Color.FromArgb((int)(140 * alpha), 0, 0, 0), 1.4f * s)) cg.DrawPath(ring, path);
+                }
+            }
+
+            // Other players: a column of their covers at the right.
+            float column = right;
+            var sources = MediaSources;
+            if (sources.Count > 1)
+            {
+                float chip = 30 * s, gap = 7 * s;
+                column = right - chip - 14 * s;
+                float cy = top;
+                for (int i = 0; i < Math.Min(4, sources.Count); i++)
+                {
+                    var source = sources[i];
+                    bool shown = now != null && source.Id == now.Id;
+                    float cx = right - chip;
+                    DrawCover(source, cx, cy, chip, 7 * s, alpha * (shown ? 1 : 0.75f));
+                    if (shown)
+                        using (var ring = new Pen(Dim(Color.White, alpha), 1.6f * s))
+                        using (var path = RoundRect(new RectangleF(cx - 2.5f * s, cy - 2.5f * s, chip + 5 * s, chip + 5 * s), 9 * s))
+                            cg.DrawPath(ring, path);
+                    if (source.Playing)
+                        using (var dot = new SolidBrush(Dim(Green, alpha)))
+                            cg.FillEllipse(dot, cx + chip - 5 * s, cy + chip - 5 * s, 7 * s, 7 * s);
+                    string id = source.Id;
+                    AddHit(new RectangleF(cx, cy, chip, chip), pt => { selectedMedia = id; Render(); }, "source:" + id);
+                    cy += chip + gap;
+                }
+            }
+
+            int x = (int)Math.Round(left + cover + 20 * s), end = (int)Math.Round(column);
+            int room = end - x;
+            if (now == null || !now.HasTrack)
+            {
+                PutText(now == null ? "Nothing playing" : now.AppName, fontTitle, 170, alpha, x, (int)Math.Round(top + 30 * s), -1, true, (int)Math.Round(top));
+                PutText("Play something in any app and it shows up here.", fontLabel, 120, alpha, x, (int)Math.Round(top + 52 * s), -1, true, (int)Math.Round(top + 30 * s));
+                return;
+            }
+
+            // Title, artist, album.
+            int y = (int)Math.Round(top - 2 * s);
+            PutText(Fit(now.Title, fontTitle, room), fontTitle, 255, alpha, x, y + (int)Math.Round(24 * s), -1, true, y);
+            y += (int)Math.Round(24 * s);
+            PutText(Fit(now.Artist, fontBody, room), fontBody, 205, alpha, x, y + (int)Math.Round(19 * s), -1, true, y);
+            y += (int)Math.Round(19 * s);
+            if (now.Album.Length > 0 && now.Album != now.Title)
+                PutText(Fit(now.Album, fontLabel, room), fontLabel, 125, alpha, x, y + (int)Math.Round(16 * s), -1, true, y);
+
+            // Progress: a thin bar, elapsed below left, remaining below right.
+            float barY = top + 72 * s, barH = Math.Max(3, (float)Math.Round(4 * s));
+            var duration = now.Duration;
+            bool timed = duration > TimeSpan.Zero;
+            float fraction = timed ? (float)(now.PositionNow.TotalSeconds / duration.TotalSeconds) : 0;
+            if (seeking || Now < seekShownUntil) fraction = seekFraction;
+            fraction = Math.Max(0, Math.Min(1, fraction));
+            using (var track = new SolidBrush(Gray(55, alpha)))
+            using (var path = RoundRect(new RectangleF(x, barY, room, barH), barH / 2)) cg.FillPath(track, path);
+            if (timed && fraction > 0)
+                using (var fill = new SolidBrush(Dim(Color.FromArgb(235, 235, 235), alpha)))
+                using (var path = RoundRect(new RectangleF(x, barY, Math.Max(barH, room * fraction), barH), barH / 2)) cg.FillPath(fill, path);
+            if (timed)
+            {
+                int timesTop = (int)Math.Round(barY + barH + 4 * s), timesBottom = timesTop + (int)Math.Round(15 * s);
+                var position = TimeSpan.FromSeconds(fraction * duration.TotalSeconds);
+                PutText(Clock(position), fontSmall, 135, alpha, x, timesBottom, -1, true, timesTop);
+                PutText("-" + Clock(duration - position), fontSmall, 135, alpha, end, timesBottom, 1, true, timesTop);
+            }
+            if (timed && now.CanSeek)
+            {
+                seekBar = new RectangleF(x, barY, room, barH);
+                AddHit(new RectangleF(x - 6 * s, barY - 8 * s, room + 12 * s, barH + 16 * s), BeginSeek, "seek");
+            }
+
+            // Transport: large solid shapes, centered under the text.
+            float controlsY = top + 112 * s, center = x + room / 2f;
+            Transport(TransportKind.Previous, center - 58 * s, controlsY, 15 * s, now.CanPrevious, alpha, () => media.Previous(now.Id));
+            Transport(now.Playing ? TransportKind.Pause : TransportKind.Play, center, controlsY, 19 * s, now.CanPlayPause, alpha, () => TogglePlay(now));
+            Transport(TransportKind.Next, center + 58 * s, controlsY, 15 * s, now.CanNext, alpha, () => media.Next(now.Id));
+
+            // Volume, along the bottom.
+            float volY = bottom - 4 * s;
+            float level = volumeDragging ? volumeFraction : audio != null ? audio.Volume : 0;
+            bool muted = audio != null && audio.OutputMuted;
+            PutColored(muted ? IconMute : VolumeIcon(level), iconFont, Color.FromArgb(160, 160, 160), alpha, x + (int)Math.Round(8 * s), (int)Math.Round(volY + 8 * s), 0, (int)Math.Round(volY - 8 * s));
+            float vx = x + 24 * s, vw = Math.Min(150 * s, room - 24 * s), vh = Math.Max(3, (float)Math.Round(4 * s));
+            using (var track = new SolidBrush(Gray(55, alpha)))
+            using (var path = RoundRect(new RectangleF(vx, volY - vh / 2, vw, vh), vh / 2)) cg.FillPath(track, path);
+            if (level > 0.005f && !muted)
+                using (var fill = new SolidBrush(Dim(Color.FromArgb(200, 200, 200), alpha)))
+                using (var path = RoundRect(new RectangleF(vx, volY - vh / 2, Math.Max(vh, vw * level), vh), vh / 2)) cg.FillPath(fill, path);
+            volumeBar = new RectangleF(vx, volY - vh / 2, vw, vh);
+            if (audio != null) AddHit(new RectangleF(vx - 6 * s, volY - 10 * s, vw + 12 * s, 20 * s), BeginVolume, "volume");
+        }
+
+        enum TransportKind { Previous, Play, Pause, Next }
+
+        /// 鈼€鈼€  鈻? 鉂氣潥  鈻垛柖 as filled shapes (crisper than glyphs at this size).
+        void Transport(TransportKind kind, float cx, float cy, float size, bool enabled, float alpha, Action action)
+        {
+            float s = scale;
+            var color = enabled ? Dim(Color.FromArgb(245, 245, 245), alpha) : Gray(80, alpha);
+            using (var brush = new SolidBrush(color))
+            {
+                float h = size, half = h / 2;
+                switch (kind)
+                {
+                    case TransportKind.Play:
+                        FillTriangle(brush, cx - h * 0.38f, cy, h, true);
+                        break;
+                    case TransportKind.Pause:
+                    {
+                        float bw = h * 0.3f, gap = h * 0.24f;
+                        using (var left = RoundRect(new RectangleF(cx - gap / 2 - bw, cy - half, bw, h), 1.6f * s)) cg.FillPath(brush, left);
+                        using (var right = RoundRect(new RectangleF(cx + gap / 2, cy - half, bw, h), 1.6f * s)) cg.FillPath(brush, right);
+                        break;
+                    }
+                    case TransportKind.Next:
+                        FillTriangle(brush, cx - h * 0.78f, cy, h, true);
+                        FillTriangle(brush, cx - h * 0.02f, cy, h, true);
+                        break;
+                    default:
+                        FillTriangle(brush, cx + h * 0.78f, cy, h, false);
+                        FillTriangle(brush, cx + h * 0.02f, cy, h, false);
+                        break;
+                }
+            }
+            if (enabled)
+            {
+                float target = 22 * s;
+                AddHit(new RectangleF(cx - target, cy - target, 2 * target, 2 * target), pt => action(),
+                    kind == TransportKind.Previous ? "previous" : kind == TransportKind.Next ? "next" : "playpause");
+            }
+        }
+
+        /// A triangle of height h with its flat side at x (pointing right), or its tip at x
+        /// (pointing left), slightly rounded.
+        void FillTriangle(Brush brush, float x, float cy, float h, bool right)
+        {
+            float w = h * 0.82f;
+            var points = right
+                ? new[] { new PointF(x, cy - h / 2), new PointF(x + w, cy), new PointF(x, cy + h / 2) }
+                : new[] { new PointF(x, cy - h / 2), new PointF(x - w, cy), new PointF(x, cy + h / 2) };
+            using (var path = new GraphicsPath())
+            {
+                path.AddPolygon(points);
+                using (var pen = new Pen(brush, 1.6f * scale) { LineJoin = LineJoin.Round })
+                {
+                    cg.FillPath(brush, path);
+                    cg.DrawPath(pen, path); // softens the corners
+                }
+            }
+        }
+
+        readonly Dictionary<Bitmap, Bitmap> scaledIcons = new Dictionary<Bitmap, Bitmap>();
+
+        Bitmap ScaledIcon(Bitmap icon, int size)
+        {
+            Bitmap scaled;
+            if (scaledIcons.TryGetValue(icon, out scaled) && scaled.Width == size) return scaled;
+            scaled = new Bitmap(size, size);
+            using (var g = Graphics.FromImage(scaled))
+            {
+                g.Clear(Color.FromArgb(44, 44, 44));
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(icon, 0, 0, size, size);
+            }
+            scaledIcons[icon] = scaled;
+            return scaled;
+        }
+
+        // MARK: Clicks and drags
+
+        readonly List<string> detailHitNames = new List<string>();
+        string loggedHits;
+
+        void AddHit(RectangleF rect, Action<PointF> action, string name)
+        {
+            detailHits.Add(new KeyValuePair<RectangleF, Action<PointF>>(rect, action));
+            if (!Program.Debug) return;
+            // Logged once per layout, so tests know where each clickable part is.
+            detailHitNames.Add(name + "@" + (int)(rect.X + rect.Width / 2) + "," + (int)(rect.Y + rect.Height / 2));
+            if (name != "volume") return;
+            string all = string.Join(" ", detailHitNames.ToArray());
+            if (all == loggedHits) return;
+            loggedHits = all;
+            Program.Log("hits: " + all);
+        }
+
+        /// A press in the open detail or music view. True if it landed on something.
+        bool OnDetailPress(Point point)
+        {
+            for (int i = detailHits.Count - 1; i >= 0; i--)
+                if (detailHits[i].Key.Contains(point))
+                {
+                    detailHits[i].Value(point);
+                    StartAnimation();
+                    return true;
+                }
+            return false;
+        }
+
+        void BeginSeek(PointF point)
+        {
+            seekSource = NowPlaying;
+            seeking = true;
+            Capture = true;
+            MoveSeek(point.X);
+        }
+
+        void MoveSeek(float x)
+        {
+            seekFraction = seekBar.Width > 0 ? Math.Max(0, Math.Min(1, (x - seekBar.X) / seekBar.Width)) : 0;
+            Render();
+        }
+
+        void EndSeek()
+        {
+            seeking = false;
+            Capture = false;
+            var now = NowPlaying;
+            var original = seekSource;
+            seekSource = null;
+            if (now != null && original != null && now.Id == original.Id && now.Title == original.Title
+                && now.Artist == original.Artist && now.Album == original.Album && now.CanSeek && now.Duration > TimeSpan.Zero)
+            {
+                var position = TimeSpan.FromSeconds(seekFraction * now.Duration.TotalSeconds);
+                Program.Log("media: seek to " + Clock(position));
+                if (Program.MediaDemo) { now.Position = position; now.Read = DateTime.UtcNow; }
+                else media.Seek(now.Id, position);
+                seekShownUntil = Now + 1.5; // until the player reports the new position
+            }
+        }
+
+        void BeginVolume(PointF point)
+        {
+            volumeDragging = true;
+            Capture = true;
+            MoveVolume(point.X);
+        }
+
+        void MoveVolume(float x)
+        {
+            volumeFraction = volumeBar.Width > 0 ? Math.Max(0, Math.Min(1, (x - volumeBar.X) / volumeBar.Width)) : 0;
+            if (audio != null) audio.SetVolume(volumeFraction);
+            Render();
+        }
+
+        void EndVolume()
+        {
+            volumeDragging = false;
+            Capture = false;
+            Program.Log("music: volume " + Math.Round(volumeFraction * 100) + "%");
+        }
+    }
+}

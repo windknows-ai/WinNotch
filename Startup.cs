@@ -2,9 +2,8 @@
 //
 //   * Launch at login: a value under HKCU\...\CurrentVersion\Run, so no admin rights. If the
 //     exe moves, the value is pointed at the new place the next time it starts.
-//   * Shortcut (default Ctrl+Alt+N): opens the notch and keeps it open until pressed again;
-//     if the notch is already open (Notch mode, or Auto over the desktop) it opens the detail
-//     view instead. Taken by another app? The notch says so.
+//   * Shortcuts: Ctrl+Alt+N cycles the display modes (see Modes.cs); Ctrl+Alt+M shows only the
+//     music view, until pressed again. Taken by another app? The notch says so.
 
 using System;
 using System.Windows.Forms;
@@ -57,6 +56,7 @@ namespace WinNotch
     static class Shortcut
     {
         public const Keys Default = Keys.Control | Keys.Alt | Keys.N;
+        public const Keys MusicDefault = Keys.Control | Keys.Alt | Keys.M;
 
         public static string Format(Keys keys)
         {
@@ -70,9 +70,9 @@ namespace WinNotch
             return text + key;
         }
 
-        public static Keys Parse(string text)
+        public static Keys Parse(string text, Keys fallback)
         {
-            if (string.IsNullOrEmpty(text)) return Default;
+            if (string.IsNullOrEmpty(text)) return fallback;
             if (text == "None") return Keys.None;
             Keys keys = Keys.None;
             foreach (var part in text.Split('+'))
@@ -84,9 +84,9 @@ namespace WinNotch
                 else if (p == "Shift") keys |= Keys.Shift;
                 else if (p.Length == 1 && char.IsDigit(p[0])) keys |= Keys.D0 + (p[0] - '0');
                 else if (Enum.TryParse(p, out key)) keys |= key;
-                else return Default;
+                else return fallback;
             }
-            return IsValid(keys) ? keys : Default;
+            return IsValid(keys) ? keys : fallback;
         }
 
         /// A key plus Ctrl or Alt (Shift alone would steal ordinary typing).
@@ -101,68 +101,103 @@ namespace WinNotch
 
     sealed partial class NotchWindow
     {
-        const int ShortcutId = 1;
-        Keys shortcut = Shortcut.Default;
-        bool shortcutRegistered;
-        /// Opened by the shortcut: stays open until it's pressed again.
-        bool pinned;
+        // Two global shortcuts: 0 cycles the display modes, 1 shows only the music view.
+        static readonly string[] ShortcutSettings = { "shortcut", "musicShortcut" };
+        static readonly Keys[] ShortcutDefaults = { Shortcut.Default, Shortcut.MusicDefault };
+        readonly Keys[] shortcuts = { Shortcut.Default, Shortcut.MusicDefault };
+        readonly bool[] shortcutRegistered = new bool[2];
 
-        internal Keys CurrentShortcut { get { return shortcut; } }
-        internal bool ShortcutWorks { get { return shortcutRegistered || shortcut == Keys.None; } }
-        internal bool ShortcutPinned { get { return pinned; } }
+        internal Keys GetShortcut(int which) { return shortcuts[which]; }
+        internal bool ShortcutWorks(int which) { return shortcutRegistered[which] || shortcuts[which] == Keys.None; }
+        internal static Keys DefaultShortcut(int which) { return ShortcutDefaults[which]; }
 
-        void RegisterShortcut()
+        void LoadShortcuts()
         {
-            UnregisterShortcut();
-            if (shortcut == Keys.None || !IsHandleCreated) return;
-            uint modifiers = 0x4000; // MOD_NOREPEAT
-            if ((shortcut & Keys.Alt) != 0) modifiers |= 0x1;
-            if ((shortcut & Keys.Control) != 0) modifiers |= 0x2;
-            if ((shortcut & Keys.Shift) != 0) modifiers |= 0x4;
-            shortcutRegistered = Native.RegisterHotKey(Handle, ShortcutId, modifiers, (uint)(shortcut & Keys.KeyCode));
-            Program.Log("shortcut: " + Shortcut.Format(shortcut) + (shortcutRegistered ? " registered" : " taken"));
-            if (!shortcutRegistered)
-                ShowMessage("shortcut", Shortcut.Format(shortcut), "is already used by another app");
+            for (int i = 0; i < shortcuts.Length; i++)
+                shortcuts[i] = Shortcut.Parse(Settings.Get(ShortcutSettings[i]), ShortcutDefaults[i]);
         }
 
-        void UnregisterShortcut()
+        /// If a default is taken by another app (and the user never picked one), these are tried
+        /// in turn, for this run only, rather than complaining at every launch.
+        static readonly Keys[][] ShortcutFallbacks =
         {
-            if (shortcutRegistered) Native.UnregisterHotKey(Handle, ShortcutId);
-            shortcutRegistered = false;
+            new[] { Keys.Control | Keys.Alt | Keys.Shift | Keys.N },
+            new[] { Keys.Control | Keys.Alt | Keys.Shift | Keys.M, Keys.Control | Keys.Alt | Keys.K },
+        };
+
+        void RegisterShortcuts()
+        {
+            for (int i = 0; i < shortcuts.Length; i++)
+            {
+                RegisterShortcut(i, false);
+                if (shortcutRegistered[i] || Settings.Get(ShortcutSettings[i]) != null) continue;
+                foreach (var keys in ShortcutFallbacks[i])
+                {
+                    if (keys == shortcuts[1 - i]) continue;
+                    var taken = shortcuts[i];
+                    shortcuts[i] = keys;
+                    RegisterShortcut(i, false);
+                    if (shortcutRegistered[i])
+                    {
+                        Program.Log("shortcut: " + Shortcut.Format(taken) + " is taken; using " + Shortcut.Format(keys));
+                        break;
+                    }
+                }
+                if (!shortcutRegistered[i]) shortcuts[i] = ShortcutDefaults[i];
+            }
+            for (int i = 0; i < shortcuts.Length; i++)
+                if (!shortcutRegistered[i] && shortcuts[i] != Keys.None)
+                    ShowMessage("shortcut", Shortcut.Format(shortcuts[i]), "is already used by another app");
+        }
+
+        void RegisterShortcut(int which, bool complain = true)
+        {
+            UnregisterShortcut(which);
+            var keys = shortcuts[which];
+            if (keys == Keys.None || !IsHandleCreated) return;
+            uint modifiers = 0x4000; // MOD_NOREPEAT
+            if ((keys & Keys.Alt) != 0) modifiers |= 0x1;
+            if ((keys & Keys.Control) != 0) modifiers |= 0x2;
+            if ((keys & Keys.Shift) != 0) modifiers |= 0x4;
+            shortcutRegistered[which] = Native.RegisterHotKey(Handle, which + 1, modifiers, (uint)(keys & Keys.KeyCode));
+            Program.Log("shortcut: " + Shortcut.Format(keys) + (shortcutRegistered[which] ? " registered" : " taken"));
+            if (!shortcutRegistered[which] && complain)
+                ShowMessage("shortcut", Shortcut.Format(keys), "is already used by another app");
+        }
+
+        void UnregisterShortcuts()
+        {
+            for (int i = 0; i < shortcuts.Length; i++) UnregisterShortcut(i);
+        }
+
+        void UnregisterShortcut(int which)
+        {
+            if (shortcutRegistered[which]) Native.UnregisterHotKey(Handle, which + 1);
+            shortcutRegistered[which] = false;
         }
 
         /// Returns whether the new shortcut could be registered.
-        internal bool SetShortcut(Keys keys)
+        internal bool SetShortcut(int which, Keys keys)
         {
-            shortcut = keys;
-            Settings.Set("shortcut", Shortcut.Format(keys));
-            RegisterShortcut();
-            return ShortcutWorks;
+            // The same keys can't do both: the other one is turned off.
+            int other = 1 - which;
+            if (keys != Keys.None && shortcuts[other] == keys)
+            {
+                shortcuts[other] = Keys.None;
+                Settings.Set(ShortcutSettings[other], Shortcut.Format(Keys.None));
+                UnregisterShortcut(other);
+            }
+            shortcuts[which] = keys;
+            Settings.Set(ShortcutSettings[which], Shortcut.Format(keys));
+            RegisterShortcut(which);
+            return ShortcutWorks(which);
         }
 
-        /// While the settings window records a new shortcut, the old one mustn't fire.
-        internal void PauseShortcut(bool pause)
+        /// While the settings window records a new shortcut, the old ones mustn't fire.
+        internal void PauseShortcuts(bool pause)
         {
-            if (pause) UnregisterShortcut();
-            else RegisterShortcut();
-        }
-
-        void OnShortcut()
-        {
-            bool openByMode = mode == NotchMode.AlwaysNotch || (mode == NotchMode.Auto && !covered);
-            if (pinned)
-            {
-                pinned = false;
-                SetDetail(false);
-            }
-            else
-            {
-                pinned = true;
-                if (openByMode) SetDetail(true);
-            }
-            Program.Log("shortcut: pinned=" + pinned);
-            Evaluate();
-            if (settingsWindow != null && !settingsWindow.IsDisposed) settingsWindow.UpdateModeStatus();
+            if (pause) UnregisterShortcuts();
+            else RegisterShortcuts();
         }
 
         internal void SetAutostart(bool on)
@@ -180,9 +215,11 @@ namespace WinNotch
 
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == 0x0312 && m.WParam.ToInt32() == ShortcutId) // WM_HOTKEY
+            if (m.Msg == 0x0312) // WM_HOTKEY
             {
-                OnShortcut();
+                int id = m.WParam.ToInt32();
+                if (id == 1) CycleMode();
+                else if (id == 2) ToggleMusic();
                 return;
             }
             base.WndProc(ref m);

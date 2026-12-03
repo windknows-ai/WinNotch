@@ -29,12 +29,16 @@ namespace WinNotch
 
         ComboBox modeBox, displayBox;
         CheckBox autostartBox, twoRowsBox;
-        TextBox shortcutBox;
-        Label modeStatus, shortcutNote;
+        TrackBar opacityBar;
+        Label opacityValue;
+        readonly TextBox[] shortcutBoxes = new TextBox[2];
+        readonly Label[] shortcutNotes = new Label[2];
+        Label modeStatus;
         RadioButton barRadio, ringRadio;
         Button resetButton;
         Screen[] screens = new Screen[0];
         bool loading, recording;
+        int recordingWhich;
 
         public SettingsWindow(NotchWindow notch)
         {
@@ -81,7 +85,7 @@ namespace WinNotch
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            if (recording) notch.PauseShortcut(false);
+            if (recording) notch.PauseShortcuts(false);
             base.OnFormClosed(e);
         }
 
@@ -132,14 +136,15 @@ namespace WinNotch
             modeBox = Combo(page, "Default", ref y);
             modeBox.Items.AddRange(new object[]
             {
-                "Bump — opens when you point at it",
-                "Auto — shrinks over windows",
-                "Always show the notch",
+                "Default — opens when you point at it",
+                "Always open",
+                "Always open with charts",
+                "Auto — notch on the desktop, bump over windows",
             });
             modeBox.SelectedIndexChanged += delegate
             {
                 if (loading) return;
-                var modes = new[] { NotchMode.AlwaysBump, NotchMode.Auto, NotchMode.AlwaysNotch };
+                var modes = new[] { NotchMode.AlwaysBump, NotchMode.AlwaysNotch, NotchMode.AlwaysDetail, NotchMode.Auto };
                 notch.ChooseMode(modes[modeBox.SelectedIndex]);
             };
 
@@ -154,46 +159,8 @@ namespace WinNotch
                 notch.ChooseDisplay(screens[displayBox.SelectedIndex].DeviceName);
             };
 
-            Label(page, "Shortcut", S(24), y + S(4));
-            shortcutBox = new TextBox
-            {
-                Bounds = new Rectangle(S(120), y, S(200), S(28)),
-                ReadOnly = true,
-                BackColor = Field,
-                ForeColor = Color.White,
-                BorderStyle = BorderStyle.FixedSingle,
-                TextAlign = HorizontalAlignment.Center,
-                Cursor = Cursors.Hand,
-                ShortcutsEnabled = false,
-            };
-            shortcutBox.Enter += delegate
-            {
-                recording = true;
-                notch.PauseShortcut(true);
-                shortcutBox.Text = "Press keys…";
-                shortcutNote.Text = "Hold Ctrl and/or Alt and press a key. Backspace turns it off.";
-                shortcutNote.ForeColor = Muted;
-            };
-            shortcutBox.Leave += delegate
-            {
-                if (!recording) return;
-                recording = false;
-                notch.PauseShortcut(false);
-                ShowShortcut();
-            };
-            shortcutBox.KeyDown += OnShortcutKey;
-            page.Controls.Add(shortcutBox);
-            var clear = FlatButton(page, "Reset", new Rectangle(S(330), y, S(80), S(28)));
-            clear.Click += delegate
-            {
-                notch.SetShortcut(Shortcut.Default);
-                recording = false;
-                ShowShortcut();
-            };
-            y += S(32);
-            shortcutNote = Label(page, "", S(120), y);
-            shortcutNote.ForeColor = Muted;
-            y += S(48); // room for the note to wrap onto a second line
+            ShortcutRow(page, "Modes key", 0, ref y);
+            ShortcutRow(page, "Music key", 1, ref y);
 
             autostartBox = Check(page, "Launch WinNotch when you sign in", S(120), y);
             autostartBox.CheckedChanged += delegate
@@ -205,54 +172,124 @@ namespace WinNotch
             twoRowsBox = Check(page, "Drag items into a second row", S(120), y);
             twoRowsBox.CheckedChanged += delegate { if (!loading) notch.SetTwoRows(twoRowsBox.Checked); };
             y += S(34);
+
+            Label(page, "Opacity", S(24), y + S(4));
+            opacityBar = new TrackBar
+            {
+                Bounds = new Rectangle(S(112), y, S(260), S(30)),
+                Minimum = 30, Maximum = 100, TickFrequency = 10, SmallChange = 5, LargeChange = 10,
+                BackColor = Back, AutoSize = false,
+            };
+            opacityValue = Label(page, "", S(380), y + S(4));
+            opacityBar.ValueChanged += delegate
+            {
+                opacityValue.Text = opacityBar.Value + "%";
+                if (!loading) notch.SetOpacity(opacityBar.Value);
+            };
+            page.Controls.Add(opacityBar);
+            y += S(40);
             var note = Label(page, "Settings are saved to %APPDATA%\\WinNotch\\settings.ini", S(24), y);
             note.ForeColor = Muted;
         }
 
-        void OnShortcutKey(object sender, KeyEventArgs e)
+        /// A shortcut field: click it and press the keys. 0 cycles the modes, 1 shows the music view.
+        void ShortcutRow(Panel page, string label, int which, ref int y)
+        {
+            Label(page, label, S(24), y + S(4));
+            var box = new TextBox
+            {
+                Bounds = new Rectangle(S(120), y, S(200), S(28)),
+                ReadOnly = true,
+                BackColor = Field,
+                ForeColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                TextAlign = HorizontalAlignment.Center,
+                Cursor = Cursors.Hand,
+                ShortcutsEnabled = false,
+            };
+            box.Enter += delegate
+            {
+                recording = true;
+                recordingWhich = which;
+                notch.PauseShortcuts(true);
+                box.Text = "Press keys…";
+                shortcutNotes[which].Text = "Hold Ctrl and/or Alt and press a key. Backspace turns it off.";
+                shortcutNotes[which].ForeColor = Muted;
+            };
+            box.Leave += delegate
+            {
+                if (!recording || recordingWhich != which) return;
+                recording = false;
+                notch.PauseShortcuts(false);
+                ShowShortcuts();
+            };
+            box.KeyDown += (sender, e) => OnShortcutKey(which, e);
+            page.Controls.Add(box);
+            shortcutBoxes[which] = box;
+            var reset = FlatButton(page, "Reset", new Rectangle(S(330), y, S(80), S(28)));
+            reset.Click += delegate
+            {
+                recording = false;
+                notch.SetShortcut(which, NotchWindow.DefaultShortcut(which));
+                ShowShortcuts();
+            };
+            y += S(32);
+            shortcutNotes[which] = Label(page, "", S(120), y);
+            shortcutNotes[which].ForeColor = Muted;
+            y += S(46); // room for the note to wrap onto a second line
+        }
+
+        void OnShortcutKey(int which, KeyEventArgs e)
         {
             e.SuppressKeyPress = true;
             e.Handled = true;
             if (e.KeyCode == Keys.Back || e.KeyCode == Keys.Delete)
             {
-                notch.SetShortcut(Keys.None);
                 recording = false;
-                ShowShortcut();
+                notch.SetShortcut(which, Keys.None);
+                ShowShortcuts();
                 return;
             }
             Keys keys = e.KeyCode | e.Modifiers;
             if (!Shortcut.IsValid(keys))
             {
                 // Still holding modifiers, or a key without Ctrl/Alt: show what's held so far.
-                shortcutBox.Text = ((e.Modifiers & Keys.Control) != 0 ? "Ctrl+" : "")
+                shortcutBoxes[which].Text = ((e.Modifiers & Keys.Control) != 0 ? "Ctrl+" : "")
                     + ((e.Modifiers & Keys.Alt) != 0 ? "Alt+" : "")
                     + ((e.Modifiers & Keys.Shift) != 0 ? "Shift+" : "") + "…";
                 return;
             }
-            notch.SetShortcut(keys); // registers it right away
             recording = false;
-            ShowShortcut();
+            notch.PauseShortcuts(false); // the other one comes back
+            notch.SetShortcut(which, keys); // registers it right away
+            ShowShortcuts();
             ActiveControl = null; // done recording
         }
 
-        void ShowShortcut()
+        void ShowShortcuts()
         {
-            var keys = notch.CurrentShortcut;
-            shortcutBox.Text = Shortcut.Format(keys);
-            if (keys == Keys.None)
+            string[] purpose = { "Cycles the modes: your default, Always open, Always open with charts.", "Shows only the music view, until pressed again." };
+            for (int which = 0; which < 2; which++)
             {
-                shortcutNote.Text = "No shortcut.";
-                shortcutNote.ForeColor = Muted;
-            }
-            else if (!recording && !notch.ShortcutWorks)
-            {
-                shortcutNote.Text = "Another app already uses this. Pick a different one.";
-                shortcutNote.ForeColor = Color.FromArgb(255, 110, 100);
-            }
-            else
-            {
-                shortcutNote.Text = "Opens the notch and keeps it open; press again to close.";
-                shortcutNote.ForeColor = Muted;
+                if (recording && recordingWhich == which) continue;
+                var keys = notch.GetShortcut(which);
+                shortcutBoxes[which].Text = Shortcut.Format(keys);
+                var note = shortcutNotes[which];
+                if (keys == Keys.None)
+                {
+                    note.Text = "No shortcut.";
+                    note.ForeColor = Muted;
+                }
+                else if (!recording && !notch.ShortcutWorks(which))
+                {
+                    note.Text = "Another app already uses this. Pick a different one.";
+                    note.ForeColor = Color.FromArgb(255, 110, 100);
+                }
+                else
+                {
+                    note.Text = purpose[which];
+                    note.ForeColor = Muted;
+                }
             }
         }
 
@@ -398,7 +435,7 @@ namespace WinNotch
 
         internal void UpdateModeStatus()
         {
-            modeStatus.Text = notch.ShortcutPinned ? "Pinned open by shortcut" : "";
+            modeStatus.Text = notch.AlwaysOpen ? "Clicks pass through the notch; hold Ctrl to use it." : "";
         }
 
         void Reload()
@@ -406,7 +443,7 @@ namespace WinNotch
             loading = true;
             try
             {
-                var modes = new[] { NotchMode.AlwaysBump, NotchMode.Auto, NotchMode.AlwaysNotch };
+                var modes = new[] { NotchMode.AlwaysBump, NotchMode.AlwaysNotch, NotchMode.AlwaysDetail, NotchMode.Auto };
                 modeBox.SelectedIndex = Array.IndexOf(modes, notch.Mode);
                 UpdateModeStatus();
 
@@ -423,8 +460,10 @@ namespace WinNotch
                 displayBox.Enabled = screens.Length > 1;
 
                 twoRowsBox.Checked = notch.TwoRows;
+                opacityBar.Value = notch.NotchOpacity;
+                opacityValue.Text = notch.NotchOpacity + "%";
                 autostartBox.Checked = Autostart.IsOn;
-                if (!recording) ShowShortcut();
+                ShowShortcuts();
 
                 foreach (var pair in itemBoxes)
                 {

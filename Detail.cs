@@ -58,10 +58,9 @@ namespace WinNotch
         float[] fpsHistory = new float[0];
         ulong memUsed, memTotal;
 
-        static readonly Group[] ChartGroups = { Group.Cpu, Group.Ram, Group.Gpu, Group.Fps, Group.Network, Group.Media };
+        static readonly Group[] ChartGroups = { Group.Cpu, Group.Ram, Group.Gpu, Group.Fps, Group.Network };
 
-        /// A card's narrowest width: the Now Playing card needs room for its cover and buttons.
-        static float CardMin(Group group) { return group == Group.Media ? MediaCardMinW : CardMinW; }
+        static float CardMin(Group group) { return CardMinW; }
 
         static readonly Color CpuColor = Color.FromArgb(70, 155, 255);
         static readonly Color MemColor = Color.FromArgb(180, 120, 255);
@@ -69,7 +68,8 @@ namespace WinNotch
         static readonly Color FpsColor = Color.FromArgb(255, 172, 60);
         static readonly Color UpColor = Color.FromArgb(255, 110, 110);
 
-        /// The groups that get a card, in the order they're arranged in the header.
+        /// The groups that get a card: in the order they were dragged into, else as they're
+        /// arranged in the header.
         List<Group> CardGroups()
         {
             List<Group> left, right;
@@ -77,12 +77,108 @@ namespace WinNotch
             var cards = new List<Group>();
             foreach (var g in left) if (Array.IndexOf(ChartGroups, g) >= 0) cards.Add(g);
             foreach (var g in right) if (Array.IndexOf(ChartGroups, g) >= 0) cards.Add(g);
+            if (cardOrder.Count > 0)
+            {
+                var header = new List<Group>(cards);
+                cards.Sort((a, b) =>
+                {
+                    int ia = cardOrder.IndexOf(a), ib = cardOrder.IndexOf(b);
+                    if (ia < 0) ia = cardOrder.Count + header.IndexOf(a); // new ones go last
+                    if (ib < 0) ib = cardOrder.Count + header.IndexOf(b);
+                    return ia.CompareTo(ib);
+                });
+            }
             return cards;
+        }
+
+        // MARK: Rearranging the cards
+
+        // A long press on a card lifts it; it follows the pointer and the others make room.
+        readonly List<Group> cardOrder = new List<Group>();
+        readonly List<KeyValuePair<Group, RectangleF>> cardRects = new List<KeyValuePair<Group, RectangleF>>();
+        bool cardPressing, cardDragging;
+        double cardPressTime;
+        Point cardPressPoint;
+        Group cardDragGroup;
+        float cardDragX, cardGrab;   // the lifted card's left edge; where it was grabbed
+        int cardDropIndex;
+
+        void LoadCardOrder()
+        {
+            cardOrder.Clear();
+            foreach (string name in (Settings.Get("cardOrder") ?? "").Split(','))
+            {
+                Group group;
+                if (Enum.TryParse(name.Trim(), out group) && !cardOrder.Contains(group)) cardOrder.Add(group);
+            }
+        }
+
+        /// A press on the charts that didn't land on a button: maybe the start of a long press.
+        void OnCardPress(Point point)
+        {
+            foreach (var pair in cardRects)
+                if (pair.Value.Contains(point))
+                {
+                    cardPressing = true;
+                    cardPressTime = Now;
+                    cardPressPoint = point;
+                    cardDragGroup = pair.Key;
+                    cardGrab = point.X - pair.Value.X;
+                    return;
+                }
+        }
+
+        /// From Poll: held long enough, the card lifts.
+        void CheckCardPress(double now)
+        {
+            if (!cardPressing || now - cardPressTime < LongPress) return;
+            cardPressing = false;
+            cardDragging = true;
+            Capture = true;
+            MoveCard(cardPressPoint.X);
+            Program.Log("cards: lifted " + cardDragGroup);
+        }
+
+        void MoveCard(int pointerX)
+        {
+            if (cardRects.Count == 0) return;
+            float first = cardRects[0].Value.X, last = cardRects[cardRects.Count - 1].Value.X;
+            cardDragX = Math.Max(first, Math.Min(last, pointerX - cardGrab));
+            // The drop slot: whichever slot's left edge the card's left edge is nearest.
+            float slot = cardRects.Count > 1 ? (last - first) / (cardRects.Count - 1) : 1;
+            cardDropIndex = Math.Max(0, Math.Min(cardRects.Count - 1, (int)Math.Round((cardDragX - first) / slot)));
+            Render();
+        }
+
+        void OnCardPointerMove(Point point)
+        {
+            if (cardPressing && (Math.Abs(point.X - cardPressPoint.X) > PressSlop || Math.Abs(point.Y - cardPressPoint.Y) > PressSlop))
+                cardPressing = false; // moved before the long press: not a drag
+            if (cardDragging) MoveCard(point.X);
+        }
+
+        void OnCardRelease()
+        {
+            cardPressing = false;
+            if (!cardDragging) return;
+            cardDragging = false;
+            Capture = false;
+            var cards = CardGroups();
+            cards.Remove(cardDragGroup);
+            cards.Insert(Math.Min(cardDropIndex, cards.Count), cardDragGroup);
+            cardOrder.Clear();
+            cardOrder.AddRange(cards);
+            var names = new List<string>();
+            foreach (var g in cards) names.Add(g.ToString());
+            Settings.Set("cardOrder", string.Join(",", names.ToArray()));
+            Program.Log("cards: order " + Settings.Get("cardOrder"));
+            Render();
         }
 
         /// Wide enough for every card at its minimum width, and never narrower than the header.
         float DetailWidth()
         {
+            if (detailPage == DetailPage.Music) return Math.Min(Math.Max(headerWTarget, MusicW), maxNotchW);
             var cards = CardGroups();
             if (cards.Count == 0) return headerWTarget;
             float needed = (cards.Count - 1) * CardGap + 2 * (NotchTop + CardInset);
@@ -93,7 +189,7 @@ namespace WinNotch
         /// Where the open detail sits on screen, for keeping it open while the pointer is over it.
         Rectangle DetailRect()
         {
-            int w = (int)(detailWTarget * scale), h = (int)((NotchH + DetailH) * scale);
+            int w = (int)(detailWTarget * scale), h = (int)((NotchH + DetailHeight) * scale);
             return new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y, w, h);
         }
 
@@ -154,23 +250,39 @@ namespace WinNotch
         void DrawDetail(float x0, float w, float h, float rt, float alpha)
         {
             float s = scale;
-            detailHits.Clear(); // the cards record their clickable parts as they draw
-            detailHitNames.Clear();
             var cards = CardGroups();
             if (cards.Count == 0) return;
             float left = x0 + rt + CardInset * s, right = x0 + w - rt - CardInset * s;
             float top = NotchH * s + 2 * s, bottom = h - CardInset * s;
             if (bottom - top < 30 * s || right - left < 40 * s) return;
 
-            // Cards share the width in proportion to their minimum widths.
-            float gap = CardGap * s, total = 0;
-            foreach (var g in cards) total += CardMin(g);
-            float available = right - left - (cards.Count - 1) * gap, x = left;
-            foreach (var g in cards)
+            // Equal slots. While a card is lifted, the others fill the slots around its drop
+            // slot, and it's drawn last, following the pointer.
+            float gap = CardGap * s;
+            float cardW = (right - left - (cards.Count - 1) * gap) / cards.Count;
+            cardRects.Clear();
+            for (int i = 0; i < cards.Count; i++)
+                cardRects.Add(new KeyValuePair<Group, RectangleF>(cards[i], new RectangleF(left + i * (cardW + gap), top, cardW, bottom - top)));
+            if (!cardDragging || !cards.Contains(cardDragGroup))
             {
-                float cardW = available * CardMin(g) / total;
-                DrawCard(g, new RectangleF(x, top, cardW, bottom - top), alpha);
-                x += cardW + gap;
+                foreach (var pair in cardRects) DrawCard(pair.Key, pair.Value, alpha);
+                return;
+            }
+            var others = new List<Group>(cards);
+            others.Remove(cardDragGroup);
+            int slot = 0;
+            foreach (var g in others)
+            {
+                if (slot == cardDropIndex) slot++;
+                DrawCard(g, cardRects[slot].Value, alpha * 0.85f);
+                slot++;
+            }
+            var lifted = new RectangleF(cardDragX, top - 3 * s, cardW, bottom - top);
+            using (var ring = new Pen(Gray(90, alpha), 1.5f * s))
+            using (var path = RoundRect(RectangleF.Inflate(lifted, 1.5f * s, 1.5f * s), (DetailBottom - CardInset) * s + 1.5f * s))
+            {
+                DrawCard(cardDragGroup, lifted, alpha);
+                cg.DrawPath(ring, path);
             }
         }
 
@@ -181,11 +293,6 @@ namespace WinNotch
             using (var brush = new SolidBrush(Gray(21, alpha)))
             using (var path = RoundRect(r, (DetailBottom - CardInset) * s))
                 cg.FillPath(brush, path);
-            if (group == Group.Media)
-            {
-                DrawMediaCard(r, alpha);
-                return;
-            }
 
             string title, value, detail;
             float[] series, second = null;

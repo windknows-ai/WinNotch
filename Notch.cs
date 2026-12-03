@@ -55,6 +55,8 @@ namespace WinNotch
         public static string SnapshotPath;
         /// --media-demo: made-up players instead of the real ones (for screenshots).
         public static bool MediaDemo;
+        /// --music: open the music view (as the shortcut does) shortly after launch.
+        public static bool ForceMusic;
         /// A mode forced from the command line for this run; null uses the saved one.
         public static NotchMode? StartMode;
 
@@ -74,6 +76,7 @@ namespace WinNotch
             Demo = Array.IndexOf(args, "--demo") >= 0;
             ForceDetail = Array.IndexOf(args, "--detail") >= 0;
             MediaDemo = Array.IndexOf(args, "--media-demo") >= 0;
+            ForceMusic = Array.IndexOf(args, "--music") >= 0;
             int test = Array.IndexOf(args, "--activity-test");
             if (test >= 0) ActivityTest = test + 1 < args.Length && !args[test + 1].StartsWith("--") ? args[test + 1] : "message";
             int settings = Array.IndexOf(args, "--settings");
@@ -83,6 +86,7 @@ namespace WinNotch
             if (Array.IndexOf(args, "--notch") >= 0) StartMode = NotchMode.AlwaysNotch;
             if (Array.IndexOf(args, "--bump") >= 0) StartMode = NotchMode.AlwaysBump;
             if (Array.IndexOf(args, "--auto") >= 0) StartMode = NotchMode.Auto;
+            if (Array.IndexOf(args, "--charts") >= 0) StartMode = NotchMode.AlwaysDetail;
 
             bool created;
             using (var mutex = new Mutex(true, "WinNotch.SingleInstance", out created))
@@ -109,7 +113,8 @@ namespace WinNotch
         }
     }
 
-    enum NotchMode { Auto, AlwaysNotch, AlwaysBump }
+    /// AlwaysBump is the default (opens when pointed at); the names are what settings.ini stores.
+    enum NotchMode { Auto, AlwaysNotch, AlwaysBump, AlwaysDetail }
 
     /// What the open notch can show. Items are drawn in groups (see Group); the names are what
     /// settings.ini stores, so keep them stable.
@@ -255,12 +260,12 @@ namespace WinNotch
         const Item FrameItems = Item.Fps | Item.FpsLow;
 
         readonly ContextMenuStrip menu = new ContextMenuStrip();
-        ToolStripMenuItem autoItem, notchItem, bumpItem;
+        ToolStripMenuItem autoItem, notchItem, bumpItem, chartsItem;
 
         // Text: GDI ClearType needs an opaque background, so content is drawn onto an opaque
         // black buffer (text with GDI, bars with GDI+), then copied into the notch with full
         // alpha. The notch is solid black there anyway, so the result is identical, only sharp.
-        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont;
+        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont, fontTitle, fontBody, fontSmall;
         float fontScale;
         IntPtr dibBits;
         IntPtr contentDc, contentDib, contentOld, contentBits;
@@ -286,7 +291,9 @@ namespace WinNotch
             string savedShow = Settings.Get("show");
             if (savedShow != null && Enum.TryParse(savedShow, out savedItems)) shown = savedItems;
             order = ParseOrder(Settings.Get("order"));
-            shortcut = Shortcut.Parse(Settings.Get("shortcut"));
+            LoadShortcuts();
+            LoadModeSettings();
+            LoadCardOrder();
             TwoRows = Settings.Get("twoRows") == bool.TrueString;
             foreach (string name in (Settings.Get("lowerRow") ?? "").Split(','))
             {
@@ -345,9 +352,9 @@ namespace WinNotch
             CheckAlerts();
             // Settled: nothing animating, or only an alert's pulse with the shape at rest.
             bool settledForSnapshot = !animating
-                || (activityMix >= 1 && Math.Abs(p - target) < 0.001 && Math.Abs(notchW - notchWTarget) < 0.1f);
+                || ((activityMix >= 1 || islandMix >= 1) && Math.Abs(p - target) < 0.001 && Math.Abs(notchW - notchWTarget) < 0.1f);
             if (Program.SnapshotPath != null && settledForSnapshot
-                && Now > (Program.ForceDetail ? 9 : Program.ActivityTest != null ? 4.5 : 3.5))
+                && Now > (Program.ForceDetail ? 9 : Program.ForceMusic ? 5 : Program.ActivityTest != null ? 4.5 : 3.5))
                 SaveSnapshot(Program.SnapshotPath);
             if (p > 0.5 && !animating) Render();
         }
@@ -408,9 +415,10 @@ namespace WinNotch
             frameThread.Start();
 
             InstallHooks();
-            RegisterShortcut();
+            RegisterShortcuts();
             StartLive();
             StartMedia();
+            CreateTray();
             pollTimer.Start();
             metricsTimer.Start();
             if (Program.Demo) StartDemo();
@@ -425,9 +433,10 @@ namespace WinNotch
             foreach (var hook in hooks)
                 if (hook != IntPtr.Zero) Native.UnhookWinEvent(hook);
             frames.Stop(); // ETW sessions outlive their process unless stopped
-            UnregisterShortcut();
+            UnregisterShortcuts();
             StopLive();
             mediaTimer.Stop();
+            RemoveTray();
             DestroySurface();
             DeleteFonts();
             Native.DeleteDC(measureDc);
@@ -472,7 +481,7 @@ namespace WinNotch
             }
             catch { dpiX = 96; }
             displayScale = dpiX / 96f;
-            canvasH = (int)Math.Ceiling((2 * RowHeight + DetailH + 8 + ShadowPad) * displayScale);
+            canvasH = (int)Math.Ceiling((2 * RowHeight + Math.Max(DetailH, MusicH) + IslandH + 8 + ShadowPad) * displayScale);
             canvasW = 0;
             groupX.Clear(); // pixel positions from another scale; they re-seed in place
             UpdateTargetWidth();
@@ -507,6 +516,9 @@ namespace WinNotch
                 fontDate = MakeFont(12f, 400);
                 iconFont = MakeIconFont(16f);
                 mediaIconFont = MakeIconFont(19f);
+                fontTitle = MakeFont(18f, 600, true);
+                fontBody = MakeFont(13.5f, 400);
+                fontSmall = MakeFont(10.5f, 400);
             }
 
         }
@@ -525,8 +537,9 @@ namespace WinNotch
             }
             maxNotchW = available / scale;
             headerWTarget = Clamp(needed / scale, MinNotchW, maxNotchW);
-            // An activity on screen sets the shape's width; the header keeps its own layout.
-            notchWTarget = ActivityVisible ? Clamp(activity.Width, MinNotchW, maxNotchW) : headerWTarget;
+            // An activity on screen sets the shape's width; the header keeps its own layout. (In
+            // the always-open modes it shows in the island below instead: the notch stays.)
+            notchWTarget = ActivityVisible && !IslandMode ? Clamp(activity.Width, MinNotchW, maxNotchW) : headerWTarget;
             detailWTarget = DetailWidth();
             int w = (int)(headerWTarget * scale);
             notchRect = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y, w, (int)(NotchH * scale));
@@ -615,11 +628,28 @@ namespace WinNotch
         }
 
 
-        /// A ClearType Segoe UI at an exact pixel height (weight 600 maps to Segoe UI Semibold).
-        IntPtr MakeFont(float size, int weight)
+        /// A ClearType font at an exact pixel height: Segoe UI Variable on Windows 11 (its Text
+        /// and Display cuts are tuned for small and large sizes), else Segoe UI.
+        IntPtr MakeFont(float size, int weight, bool display = false)
         {
             int px = (int)Math.Round(size * scale);
-            return Native.CreateFont(-px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5 /* CLEARTYPE_QUALITY */, 0, "Segoe UI");
+            return Native.CreateFont(-px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5 /* CLEARTYPE_QUALITY */, 0, TextFace(display));
+        }
+
+        static string textFace, displayFace;
+        static string TextFace(bool display)
+        {
+            if (textFace == null)
+            {
+                textFace = displayFace = "Segoe UI";
+                using (var installed = new System.Drawing.Text.InstalledFontCollection())
+                    foreach (var family in installed.Families)
+                    {
+                        if (family.Name == "Segoe UI Variable Text") textFace = family.Name;
+                        if (family.Name == "Segoe UI Variable Display") displayFace = family.Name;
+                    }
+            }
+            return display ? displayFace : textFace;
         }
 
         /// Windows' icon font: Segoe Fluent Icons (Windows 11), else Segoe MDL2 Assets (10).
@@ -645,10 +675,10 @@ namespace WinNotch
 
         void DeleteFonts()
         {
-            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont })
+            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont, fontTitle, fontBody, fontSmall })
                 if (font != IntPtr.Zero) Native.DeleteObject(font);
             measured.Clear(); // keyed by font handle, which may be reused
-            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = IntPtr.Zero;
+            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = fontTitle = fontBody = fontSmall = IntPtr.Zero;
         }
 
         IntPtr CreateDib(out IntPtr bits)
@@ -716,7 +746,7 @@ namespace WinNotch
 
         bool WantNotch()
         {
-            if (mode == NotchMode.AlwaysNotch || pinned || ActivityVisible) return true;
+            if (AlwaysOpen || musicPinned || ActivityVisible) return true;
             if (mode == NotchMode.AlwaysBump) return hovering;
             return !covered || hovering;
         }
@@ -762,7 +792,10 @@ namespace WinNotch
             }
             else if (target > 0.5)
             {
-                hot = notchRect;
+                // The shape as drawn right now: while a narrow activity shows, pointing beside
+                // it (where the wider header would be) mustn't count.
+                int w = (int)(Lerp(BumpW, notchW, (float)Math.Min(1, p)) * scale);
+                hot = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y, w, (int)(NotchH * scale));
                 hot.Inflate((int)(8 * scale), 0);
                 hot.Height += (int)(8 * scale);
             }
@@ -774,9 +807,10 @@ namespace WinNotch
             }
 
             if (pressing && !dragging && now - pressTime >= LongPress) BeginDrag();
+            CheckCardPress(now);
             bool inside = hot.Contains(c.X, c.Y);
 
-            if (menu.Visible || pressing || dragging || seeking)
+            if (menu.Visible || pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging)
             {
                 // Stay open while the menu is up (changes in it show live) or a group is held.
                 hovering = true;
@@ -803,7 +837,9 @@ namespace WinNotch
             }
 
             // Resting on the open notch for a while opens the detail; leaving closes it.
-            if (target > 0.5 && inside && !menu.Visible && !pressing && !dragging && dTarget < 0.5)
+            SettlePages();
+            if (target > 0.5 && inside && !menu.Visible && !pressing && !dragging && dTarget < 0.5 && !AlwaysOpen
+                && detailPage == DetailPage.Charts && !pendingPage.HasValue)
             {
                 if (dwellSince < 0) dwellSince = now;
                 if (now - dwellSince >= DetailDelay && CardGroups().Count > 0) SetDetail(true);
@@ -816,7 +852,13 @@ namespace WinNotch
             {
                 if (now > 4 && target > 0.5 && dTarget < 0.5) SetDetail(true);
             }
-            else if (dTarget > 0.5 && !pinned && (!hovering || target < 0.5)) SetDetail(false);
+            else if (mode == NotchMode.AlwaysDetail && dTarget < 0.5 && dp < 0.02 && detailPage == DetailPage.Charts && !pendingPage.HasValue) SetDetail(true);
+            else if (dTarget > 0.5 && !KeepDetail && (!hovering || target < 0.5)) SetDetail(false);
+            if (Program.ForceMusic && now > 1.5 && !musicTestShown)
+            {
+                musicTestShown = true;
+                OpenMusic(true);
+            }
             if (Program.ActivityTest != null && now > 3 && !activityTestShown)
             {
                 activityTestShown = true;
@@ -824,6 +866,7 @@ namespace WinNotch
             }
             CheckCapsLock();
             UpdateMediaTimer();
+            UpdateClickThrough();
             TickActivities(now);
 
             // Near the top edge, check the pointer every 15 ms; elsewhere every 60 ms is plenty.
@@ -1205,7 +1248,7 @@ namespace WinNotch
             float q = (float)p, dq = (float)dp;
             // Bump → notch by q; the detail adds width, height and rounder corners by dq.
             float w = (Lerp(BumpW, notchW, q) + (detailWTarget - headerWTarget) * dq) * s;
-            float h = (Math.Max(2f, Lerp(BumpH, NotchH, q)) + DetailH * dq) * s;
+            float h = (Math.Max(2f, Lerp(BumpH, NotchH, q)) + DetailHeight * dq) * s;
             float rt = Math.Max(0.5f, Lerp(BumpTop, NotchTop, q)) * s;
             rt = Math.Min(rt, h / 2f);
             float rb = Math.Max(0f, Math.Min((Lerp(BumpBottom, NotchBottom, q) + (DetailBottom - NotchBottom) * dq) * s, h - rt));
@@ -1213,20 +1256,34 @@ namespace WinNotch
 
             long t0 = Stopwatch.GetTimestamp();
             long t1, t2;
+            float irt, irb;
+            island = IslandRect(x0, w, h, rt, rb, out irt, out irb);
+            islandRt = irt;
+            islandRb = irb;
             using (var path = NotchPath(x0, w, h, rt, rb))
+            using (var islandPath = island.IsEmpty ? null : NotchPath(island.X, island.Width, island.Height, irt, irb))
             {
+                if (islandPath != null)
+                {
+                    using (var move = new Matrix()) { move.Translate(0, island.Y); islandPath.Transform(move); }
+                    path.AddPath(islandPath, false);
+                    path.FillMode = FillMode.Winding; // the overlap where they join is filled too
+                }
                 float shadow = Clamp01((q - 0.4f) / 0.6f) * (covered ? 0.6f : 1f);
                 var background = NotchBackground();
+                var islandBackground = IslandBackground();
                 // The shape and its shadow are only redrawn when they change: while just the
                 // content moves (a scrolling title, level bars), the last frame's are still there,
                 // since content is only ever copied inside the shape.
-                string shapeKey = string.Format(English, "{0} {1} {2} {3} {4} {5} {6}", w, h, rt, rb, shadow, background.ToArgb(), surfaceVersion);
+                string shapeKey = string.Format(English, "{0} {1} {2} {3} {4} {5} {6} {7} {8}", w, h, rt, rb, shadow, background.ToArgb(), surfaceVersion, island, islandBackground.ToArgb());
                 if (shapeKey != lastShapeKey)
                 {
                     lastShapeKey = shapeKey;
                     g.Clear(Color.Transparent);
                     if (shadow > 0) DrawShadow(g, path, shadow);
                     using (var fill = new SolidBrush(background)) g.FillPath(fill, path);
+                    if (islandPath != null && islandBackground != background)
+                        using (var fill = new SolidBrush(islandBackground)) g.FillPath(fill, islandPath);
                     g.Flush(FlushIntention.Sync);
                 }
                 t1 = Stopwatch.GetTimestamp();
@@ -1238,6 +1295,59 @@ namespace WinNotch
             Push();
             long t3 = Stopwatch.GetTimestamp();
             if (Program.Debug) RenderTiming(t1 - t0, t2 - t1, t3 - t2);
+        }
+
+        RectangleF island; // this frame's island (see Activities.cs), empty when there's none
+        float islandRt, islandRb;
+
+        /// The activity in the island below the notch, drawn at its full size (the copy clips it
+        /// to the island's shape while that grows), fading in once it's mostly out.
+        void DrawIsland(float alpha)
+        {
+            if (island.IsEmpty) return;
+            float s = scale;
+            var background = IslandBackground();
+            if (background.ToArgb() != Color.Black.ToArgb())
+                using (var fill = new SolidBrush(background)) cg.FillRectangle(fill, island);
+            float a = alpha * Clamp01((islandMix - 0.55f) / 0.45f);
+            var shown = activity ?? fadingActivity;
+            if (a <= 0.01f || shown == null) return;
+            float cx = island.X + island.Width / 2, full = shown.Width * s;
+            int left = (int)Math.Ceiling(cx - full / 2 + (NotchTop + NotchBottom) * s);
+            int right = (int)Math.Floor(cx + full / 2 - (NotchTop + NotchBottom) * s);
+            int top = (int)Math.Round(island.Y);
+            rowOffset = top;
+            cg.TranslateTransform(0, top);
+            DrawActivity(left, right, (int)Math.Round(IslandH * s), a);
+            cg.TranslateTransform(0, -top);
+            rowOffset = 0;
+        }
+
+        /// Copies the content buffer into the window surface with full alpha (it's solid black
+        /// underneath), row by row between a shape's straight sides, narrowing through its bottom
+        /// corners.
+        void CopyContent(float x0, float w, float top, float h, float rt, float rb)
+        {
+            float cornerTop = h - rb;
+            int rows = (int)Math.Floor(h), y0 = (int)Math.Round(top);
+            for (int y = 0; y < rows; y++)
+            {
+                float inset = 0;
+                if (y + 1 > cornerTop)
+                {
+                    float dy = y + 1 - cornerTop;
+                    if (dy >= rb) continue;
+                    inset = rb - (float)Math.Sqrt(rb * rb - dy * dy);
+                }
+                int from = Math.Max(0, (int)Math.Ceiling(x0 + rt + inset));
+                int to = Math.Min(canvasW, (int)Math.Floor(x0 + w - rt - inset));
+                int width = to - from;
+                if (width <= 0 || y0 + y >= canvasH) continue;
+                long offset = ((long)(y0 + y) * canvasW + from) * 4;
+                Marshal.Copy(new IntPtr(contentBits.ToInt64() + offset), row, 0, width);
+                for (int i = 0; i < width; i++) row[i] |= unchecked((int)0xFF000000);
+                Marshal.Copy(row, 0, new IntPtr(dibBits.ToInt64() + offset), width);
+            }
         }
 
         long[] renderTicks = new long[3];
@@ -1506,11 +1616,18 @@ namespace WinNotch
             if (right - left < 4 || bottom < 4) return;
 
             cg.Clear(NotchBackground());
+            headerHits.Clear(); // the Media item records its buttons as it draws
             UpdateLayout();
             int center = (int)Math.Round(canvasW / 2f);
 
-            // The usual header, crossfading with a live activity when one is on screen.
-            float header = alpha * (1 - activityMix);
+            // The usual header and a live activity take turns: the outgoing one fades out over the
+            // first half of the switch, the incoming one fades in over the second half, and only
+            // once the shape is near its new width. Fading both at once while the width moved
+            // drew one over the other (a volume bar across the header's text).
+            float settled = Clamp01(1 - Math.Abs(notchW - notchWTarget) / 24f);
+            bool towardActivity = ActivityVisible;
+            float header = alpha * Clamp01(1 - 2 * activityMix) * (towardActivity ? 1 : settled);
+            float activityAlpha = alpha * Clamp01(2 * activityMix - 1) * (towardActivity ? settled : 1);
             if (header > 0.01f)
             {
                 foreach (var pair in groupX)
@@ -1523,7 +1640,15 @@ namespace WinNotch
                 if (Shows(Item.Clock))
                     PutText(DateTime.Now.ToString("HH:mm", English), fontTime, 255, header, center, bottom, 0, true);
             }
-            DrawActivity(left, right, bottom, alpha * activityMix);
+            // The activity keeps its own width's layout while the shape morphs around it (laid out
+            // against the shape, a fading volume bar stretched across the widening notch).
+            var drawnActivity = activity ?? fadingActivity;
+            if (drawnActivity != null && activityAlpha > 0)
+            {
+                float inner = drawnActivity.Width * s / 2 - (NotchTop + NotchBottom) * s;
+                DrawActivity(Math.Max(left, (int)Math.Ceiling(center - inner)), Math.Min(right, (int)Math.Floor(center + inner)), bottom, activityAlpha);
+            }
+            DrawIsland(alpha);
 
             if (lift > 0 && groupW.ContainsKey(dragGroup))
             {
@@ -1547,33 +1672,26 @@ namespace WinNotch
                 ClearRowOffset();
             }
 
-            // The cards fade in once the detail is mostly open.
+            // The cards (or the music view) fade in once the detail is mostly open.
             float cards = alpha * Clamp01((dq - 0.35f) / 0.65f);
-            if (cards > 0) DrawDetail(x0, w, h, rt, cards);
+            detailHits.Clear(); // what's drawn records its clickable parts
+            detailHitNames.Clear();
+            if (cards > 0)
+            {
+                // Laid out at the open size, so nothing slides while the shape grows or shrinks:
+                // it's revealed (the copy below clips it to the shape).
+                float fullW = detailWTarget * s, fullX0 = (canvasW - fullW) / 2f;
+                float fullH = (NotchH + DetailHeight) * s, fullRt = NotchTop * s;
+                if (detailPage == DetailPage.Music) DrawMusicView(fullX0, fullW, fullH, fullRt, cards);
+                else DrawDetail(fullX0, fullW, fullH, fullRt, cards);
+            }
 
             // Copy into the window surface with full alpha (it's solid black notch underneath),
             // row by row between the straight sides, narrowing through the bottom corners.
             cg.Flush(FlushIntention.Sync);
             Native.GdiFlush();
-            float cornerTop = h - rb;
-            for (int y = 0; y < (int)Math.Floor(h); y++)
-            {
-                float inset = 0;
-                if (y + 1 > cornerTop)
-                {
-                    float dy = y + 1 - cornerTop;
-                    if (dy >= rb) continue;
-                    inset = rb - (float)Math.Sqrt(rb * rb - dy * dy);
-                }
-                int from = Math.Max(0, (int)Math.Ceiling(x0 + rt + inset));
-                int to = Math.Min(canvasW, (int)Math.Floor(x0 + w - rt - inset));
-                int width = to - from;
-                if (width <= 0) continue;
-                long offset = ((long)y * canvasW + from) * 4;
-                Marshal.Copy(new IntPtr(contentBits.ToInt64() + offset), row, 0, width);
-                for (int i = 0; i < width; i++) row[i] |= unchecked((int)0xFF000000);
-                Marshal.Copy(row, 0, new IntPtr(dibBits.ToInt64() + offset), width);
-            }
+            CopyContent(x0, w, 0, h, rt, rb);
+            if (!island.IsEmpty) CopyContent(island.X, island.Width, island.Y, island.Height, islandRt, islandRb);
         }
 
         void SetRowOffset(Group group)
@@ -1615,10 +1733,11 @@ namespace WinNotch
             bool detailOpen = dTarget > 0.5 && dp > 0.9;
             if (detailOpen && e.Y > NotchH * scale)
             {
-                OnDetailPress(e.Location);
+                if (!OnDetailPress(e.Location) && detailPage == DetailPage.Charts) OnCardPress(e.Location);
                 return;
             }
             if (target < 0.5 || p < 0.9 || activityMix > 0.05 || (!detailOpen && (dTarget > 0.5 || dp > 0.05))) return;
+            if (OnHeaderPress(e.Location)) return; // the Media item's buttons
             Group g;
             if (!HitGroup(e.Location, out g)) return;
             pressing = true;
@@ -1640,17 +1759,25 @@ namespace WinNotch
             }
             if (dragging) MoveDrag(e.X);
             if (seeking) MoveSeek(e.X);
+            if (volumeDragging) MoveVolume(e.X);
+            OnCardPointerMove(e.Location);
         }
 
         void OnRelease(MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
             if (seeking) EndSeek();
-            // A short click (no long press, no drag) on the Media item plays or pauses.
+            if (volumeDragging) EndVolume();
+            OnCardRelease();
+            // A short click (no long press, no drag) on the Media item opens the music view.
             bool click = pressing && !dragging;
             pressing = false;
             if (dragging) EndDrag();
-            else if (click && pressGroup == Group.Media) TogglePlay(NowPlaying);
+            else if (click && pressGroup == Group.Media)
+            {
+                if (musicOpen) CloseMusic();
+                else OpenMusic(false);
+            }
         }
 
         void BeginDrag()
@@ -2080,7 +2207,7 @@ namespace WinNotch
             var size = new Native.SIZE(canvasW, canvasH);
             var src = new Native.POINT(0, 0);
             var dst = new Native.POINT(origin.X, origin.Y);
-            var blend = new Native.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
+            var blend = new Native.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = (byte)(255 * opacity / 100), AlphaFormat = 1 };
             Native.UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
         }
 
@@ -2088,12 +2215,14 @@ namespace WinNotch
 
         void BuildMenu()
         {
-            bumpItem = new ToolStripMenuItem("Bump: opens on hover (default)", null, delegate { SetMode(NotchMode.AlwaysBump, true); Evaluate(); });
+            bumpItem = new ToolStripMenuItem("Default: opens when you point at it", null, delegate { SetMode(NotchMode.AlwaysBump, true); Evaluate(); });
+            notchItem = new ToolStripMenuItem("Always open", null, delegate { SetMode(NotchMode.AlwaysNotch, true); Evaluate(); });
+            chartsItem = new ToolStripMenuItem("Always open with charts", null, delegate { SetMode(NotchMode.AlwaysDetail, true); Evaluate(); });
             autoItem = new ToolStripMenuItem("Auto: notch on the desktop, bump over windows", null, delegate { SetMode(NotchMode.Auto, true); Evaluate(); });
-            notchItem = new ToolStripMenuItem("Always show the notch", null, delegate { SetMode(NotchMode.AlwaysNotch, true); Evaluate(); });
             menu.Items.Add(bumpItem);
-            menu.Items.Add(autoItem);
             menu.Items.Add(notchItem);
+            menu.Items.Add(chartsItem);
+            menu.Items.Add(autoItem);
             menu.Items.Add(new ToolStripSeparator());
             showMenu = SubMenu("Show");
 
@@ -2254,7 +2383,7 @@ namespace WinNotch
             Render();
             float s = scale;
             int w = (int)Math.Ceiling((notchW + (detailWTarget - headerWTarget) * (float)dp) * s);
-            int h = (int)Math.Ceiling((NotchH + DetailH * (float)dp) * s);
+            int h = (int)Math.Ceiling((NotchH + DetailHeight * (float)dp) * s + (island.IsEmpty ? 0 : island.Height));
             int pad = (int)(ShadowPad * s);
             var area = Rectangle.Intersect(new Rectangle((canvasW - w) / 2 - pad, 0, w + 2 * pad, h + pad),
                 new Rectangle(0, 0, canvasW, canvasH));
@@ -2298,6 +2427,15 @@ namespace WinNotch
             autoItem.Checked = value == NotchMode.Auto;
             notchItem.Checked = value == NotchMode.AlwaysNotch;
             bumpItem.Checked = value == NotchMode.AlwaysBump;
+            chartsItem.Checked = value == NotchMode.AlwaysDetail;
+            if (remember && (value == NotchMode.AlwaysBump || value == NotchMode.Auto))
+            {
+                defaultMode = value;
+                Settings.Set("defaultMode", value.ToString());
+            }
+            // The charts open (or close) with the mode; click-through follows on the next poll.
+            if (value == NotchMode.AlwaysDetail) SetDetail(true);
+            else if (dTarget > 0.5 && !musicPinned) SetDetail(false);
             hovering = false;
             coverageDirty = true; // Auto needs a fresh look at once (other modes ignore it)
         }
@@ -2398,6 +2536,8 @@ namespace WinNotch
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
         [DllImport("user32.dll")] public static extern short GetKeyState(int key);
+        [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+        [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hwnd, int index, int value);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int command);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("gdi32.dll")] public static extern int IntersectClipRect(IntPtr hdc, int left, int top, int right, int bottom);

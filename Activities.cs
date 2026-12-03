@@ -30,6 +30,10 @@ namespace WinNotch
         public bool Realtime;
         /// Alerts: the notch's background pulses toward this color while it's shown.
         public Color Tint = Color.Empty;
+        /// Seconds of entrance animation after it's shown (frames keep coming until then).
+        public double AnimateFor;
+
+        internal double Started; // when ShowActivity put it up
 
         internal double Shown; // seconds on screen so far
     }
@@ -43,12 +47,19 @@ namespace WinNotch
         double lastActivityTick = -1;
         bool activityWasVisible;
 
+        float islandMix;             // 0: no island, 1: the island fully out (linear; eased when drawn)
+
+        /// In the always-open modes the header stays put: activities show in a small island
+        /// that comes out below the notch instead of taking its place.
+        bool IslandMode { get { return AlwaysOpen; } }
+
         bool ActivityVisible
         {
             get
             {
-                return activity != null && !hovering && !pressing && !dragging && !menu.Visible
-                    && dTarget < 0.5 && dp < 0.05;
+                if (activity == null || dragging || menu.Visible) return false;
+                if (IslandMode) return true;
+                return !hovering && !pressing && dTarget < 0.5 && dp < 0.05;
             }
         }
 
@@ -56,6 +67,7 @@ namespace WinNotch
         {
             activities.RemoveAll(a => a.Key == next.Key);
             next.Shown = 0;
+            next.Started = Now;
             if (Program.ActivityTest != null) next.Duration *= 3; // long enough to look at
             activities.Add(next);
             RefreshActivity();
@@ -104,21 +116,26 @@ namespace WinNotch
         /// Eases the crossfade between the header and the activity. True when settled.
         bool StepActivity(double dt)
         {
-            float goal = ActivityVisible ? 1 : 0;
+            bool visible = ActivityVisible;
+            float goal = visible && !IslandMode ? 1 : 0;
+            float islandGoal = visible && IslandMode && p > 0.9 ? 1 : 0;
+            float islandStep = (float)(dt / 0.32);
+            islandMix = islandGoal > islandMix ? Math.Min(islandGoal, islandMix + islandStep) : Math.Max(islandGoal, islandMix - islandStep);
             if (target > 0.5 ? p < 0.02 : p < 0.0005)
                 activityMix = goal; // closed: nothing on screen to crossfade from
             else if (target > 0.5)
             {
-                // Open: crossfade between the header and the activity.
-                activityMix += (goal - activityMix) * (float)(1 - Math.Exp(-dt / 0.06));
-                if (Math.Abs(goal - activityMix) < 0.01f) activityMix = goal;
+                // Open: switch between the header and the activity at a steady pace (0.22 s):
+                // the first half fades one out, the second fades the other in (see DrawContent).
+                float step = (float)(dt / 0.22);
+                activityMix = goal > activityMix ? Math.Min(goal, activityMix + step) : Math.Max(goal, activityMix - step);
             }
             // Closing: keep showing what was there, fading out with the shape, rather than
             // flashing the header up inside a shrinking notch.
-            if (activityMix == 0 && activity == null) fadingActivity = null;
-            // A tinted activity pulses, so frames keep coming while it's on screen.
-            bool pulsing = goal == 1 && activity.Tint != Color.Empty;
-            return activityMix == goal && !pulsing;
+            if (activityMix == 0 && islandMix == 0 && activity == null) fadingActivity = null;
+            // A tinted activity pulses, and one with an entrance plays it out: frames keep coming.
+            bool moving = (goal == 1 || islandGoal == 1) && (activity.Tint != Color.Empty || Now - activity.Started < activity.AnimateFor);
+            return activityMix == goal && islandMix == islandGoal && !moving;
         }
 
         /// The notch's fill: black, or pulsing toward an alert's tint while one is shown.
@@ -129,6 +146,35 @@ namespace WinNotch
             double pulse = 0.55 + 0.45 * Math.Sin(Now * 2 * Math.PI / 1.4);
             float k = (float)(0.42 * pulse) * activityMix;
             return Color.FromArgb((int)(shown.Tint.R * k), (int)(shown.Tint.G * k), (int)(shown.Tint.B * k));
+        }
+
+        /// The island's fill: black, or pulsing toward an alert's tint (the notch stays black).
+        Color IslandBackground()
+        {
+            var shown = activity ?? fadingActivity;
+            if (shown == null || shown.Tint == Color.Empty || islandMix <= 0) return Color.Black;
+            double pulse = 0.55 + 0.45 * Math.Sin(Now * 2 * Math.PI / 1.4);
+            float k = (float)(0.42 * pulse) * islandMix;
+            return Color.FromArgb((int)(shown.Tint.R * k), (int)(shown.Tint.G * k), (int)(shown.Tint.B * k));
+        }
+
+        const float IslandH = 30f; // DIPs below the notch, when fully out
+
+        /// Where the island is this frame, given the notch's shape (pixels). Empty when it's in.
+        /// It grows out of the notch's bottom edge, its top corners flaring into it the way the
+        /// notch flares into the top of the screen.
+        RectangleF IslandRect(float x0, float w, float h, float rt, float rb, out float irt, out float irb)
+        {
+            irt = irb = 0;
+            var shown = activity ?? fadingActivity;
+            if (islandMix <= 0.001f || shown == null) return RectangleF.Empty;
+            float s = scale, e = islandMix * islandMix * (3 - 2 * islandMix);
+            float full = Math.Min(shown.Width * s, w - 2 * (rt + rb));
+            if (full < 40 * s) return RectangleF.Empty;
+            float iw = full * (0.6f + 0.4f * e), ih = IslandH * s * e;
+            irt = Math.Min(NotchTop * s, ih / 2);
+            irb = Math.Max(0, Math.Min(NotchBottom * s, ih - irt));
+            return new RectangleF(x0 + (w - iw) / 2, h, iw, ih);
         }
 
         void DrawActivity(int left, int right, int bottom, float alpha)

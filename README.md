@@ -14,29 +14,39 @@ Rest the pointer on it for a moment and it drops open into live charts:
 - **Bump, notch, detail.** Normally just a small ledge on the screen edge. Push the pointer
   against it and it springs open; keep it there for 2.5 s and it opens into cards with a
   Task Manager-style chart of the last minute for each reading.
-- **Your choice of readings:** CPU usage, temperature, clock and power; memory; NVIDIA GPU
-  usage, temperature, clock, power and fan; frame rate and 1% low of the app in front; network
+- **Your choice of readings:** CPU usage, temperature, clock and power; memory; GPU usage
+  (measured the way Task Manager does); NVIDIA GPU temperature, clock, power and fan; frame rate and 1% low of the app in front; network
   speed; clock, date and battery.
 - **Now Playing** for any app in Windows' media controls (Spotify, QQ Music, NetEase, a video
-  in the browser): cover, scrolling title and level bars that move with the sound; a click
-  plays or pauses. In the detail view, a card with the cover, progress (drag to seek where the
-  player allows it), previous / play / next, and a chip per app when several have media.
-- **Arrange by dragging:** long-press a group in the open notch and drag it where you want it.
-  The clock stays in the middle.
+  in the browser): cover, scrolling title, previous / play-pause / next and level bars that move
+  with the sound. Click the cover or title for the **music view**, a page of its own: a large
+  cover, title, artist and album, progress (drag to seek where the player allows it), large
+  controls, a volume bar, and the other apps' covers when several have media. When the song
+  changes, a popup animates the new cover and title in.
+- **Arrange by dragging:** long-press a group in the open notch and drag it where you want it
+  (the clock stays in the middle); long-press a chart card to reorder the cards.
 - **Bars or rings** for usage meters.
 - **Live activities:** the notch pops up on its own for a moment when the volume or
   brightness changes, the song changes, the charger is plugged in or out, a Bluetooth device
   connects, Caps Lock or the microphone mute is switched, and when the CPU or GPU runs hot or the
   battery runs low.
-- **Global shortcut** (Ctrl+Alt+N by default) to open it and keep it open.
-- **Launch at login**, a **settings window**, and support for **any display** you pick.
+- **Four modes:** opens when pointed at (default); Auto; always open; always open with charts.
+  In the always-open modes clicks pass through the notch to what's behind it (hold Ctrl to use
+  it), and popups come out in a small island below the notch instead of replacing it.
+- **Two global shortcuts:** Ctrl+Alt+N cycles the modes; Ctrl+Alt+M shows only the music view.
+  If another app already has one of them (and you haven't picked your own), the next free
+  combination is used instead (Ctrl+Alt+Shift+M, then Ctrl+Alt+K) and shown in Settings.
+- **Launch at login**, a **settings window**, an **opacity** setting, a tray icon, and support
+  for **any display** you pick.
 - **Light:** under 1% of one CPU core and about 75 MB while idle; animations run at your
   display's refresh rate, and Now Playing's scrolling and level bars at 30 fps, only while
   they're on screen.
 
 ![Ring meters](docs/notch-rings.png)
 
-![Now Playing in the notch and in the detail view](docs/now-playing.png)
+![The music view](docs/now-playing.png)
+
+![A popup in the island below an always-open notch](docs/island.png)
 
 ![Live activities: volume, charging, Bluetooth, Caps Lock, microphone, temperature alert](docs/activities.png)
 
@@ -76,18 +86,25 @@ rights needed).
 | Push the pointer against the bump | The notch opens; move away and it tucks back |
 | Keep the pointer on the open notch for 2.5 s | The detail view opens with charts |
 | Long-press a group, then drag | Move it; drop it anywhere, including across the clock |
-| Right-click the notch or the bump | Mode, Show, Display, Launch at login, Settings, Quit |
-| Click the Media item | Play or pause |
-| In the detail view's Now Playing card | Click the cover to bring the player forward; previous / play / next; drag the progress bar to seek; pick a source chip |
-| Ctrl+Alt+N | Open and keep open; press again to close |
+| Long-press a chart card, then drag | Reorder the cards |
+| Right-click the notch, the bump or the tray icon | Mode, Show, Display, Launch at login, Settings, Quit |
+| Click the Media item's cover or title | Open the music view (it closes when you move away) |
+| Click previous / play-pause / next in the header | Control the player |
+| In the music view | Click the cover to bring the player forward; previous / play / next; drag the progress bar to seek or the volume bar to set the volume; pick another app's cover |
+| Ctrl+Alt+N | Next mode: your default → Always open → Always open with charts → your default |
+| Ctrl+Alt+M | Show only the music view; press again to close it |
+| Hold Ctrl (always-open modes) | Use the notch; otherwise clicks pass through it |
 
 **Modes** (right-click menu or Settings → General):
 
 | Mode | Behavior |
 | --- | --- |
-| **Bump** (default) | Always the bump, opening when you point at it |
+| **Default** | The bump, opening when you point at it |
 | **Auto** | The notch while nothing covers its spot, the bump while a window does |
-| **Notch** | Always the notch |
+| **Always open** | Always the notch; clicks pass through; popups show in the island below |
+| **Always open with charts** | The notch and its charts; clicks pass through; popups show in the island below |
+
+The shortcut's cycle returns to Default or Auto, whichever you picked last.
 
 **What it shows** (right-click → Show, or Settings → Content). Items your PC can't read are
 greyed out with the reason.
@@ -96,7 +113,7 @@ greyed out with the reason.
 | --- | --- | --- |
 | CPU | Usage, temperature, clock speed, power | System times; performance counters (Thermal Zone, Processor Information, Energy Meter) |
 | Memory | Usage | `GlobalMemoryStatusEx` |
-| GPU | Usage, temperature, clock speed, power, fan speed | NVML, while the notch is open or background GPU monitoring is enabled |
+| GPU | Usage, temperature, clock speed, power, fan speed | Usage: the "GPU Engine" performance counters of the NVIDIA adapter, busiest engine (as Task Manager), else NVML. The rest: NVML. While the notch is open or background GPU monitoring is enabled |
 | Frame rate | FPS, 1% low | DXGI and D3D9 present events of the app in front (or the child process that draws for it, as browsers do) |
 | Network | Download and upload speed | Wi-Fi and Ethernet adapters |
 | Now Playing | Cover, title, level bars | Windows' media sessions (System Media Transport Controls); levels from the output's Core Audio peak meter |
@@ -107,21 +124,23 @@ greyed out with the reason.
 | Activity | Shows | Read from |
 | --- | --- | --- |
 | Volume | Level bar, or Muted | Core Audio volume notifications of the default output |
-| Song changes | Cover, title and artist | Windows' media sessions |
+| Song changes | Cover, title and artist, animated in | Windows' media sessions |
 | Brightness | Level bar | The display driver's brightness event (the laptop's own screen only) |
 | Charger | Charging, or On battery with the time left | Windows power status |
 | Bluetooth | Device name, and its battery when Windows knows it | A WinRT device watcher over paired devices |
 | Caps Lock | On or off | Keyboard state |
 | Microphone | Muted or on | Core Audio mute notifications of the default input |
-| Alerts | The notch pulses red (amber for battery) | CPU temperature (default 95°C), GPU temperature (87°C), battery (20%) |
+| Alerts | The notch (or the island) pulses red (amber for battery) | CPU temperature (default 95°C), GPU temperature (87°C), battery (20%) |
 
 Volume, brightness, Caps Lock and the microphone show right away or not at all; the others wait
 their turn if something else is on screen. A temperature alert doesn't repeat within 10 minutes.
-Windows' own volume popup still appears: Windows offers no way to turn it off.
+Windows' own volume popup still appears: Windows offers no way to turn it off. While the music
+view is open, volume changes show on its own volume bar instead of a popup.
 
 Notes:
 - CPU temperature is the hottest ACPI thermal zone, which follows the CPU on laptops.
 - 1% low is the average rate of the slowest 1% of frames over the last 10 seconds.
+- Lyrics aren't shown: Windows' media sessions don't carry them.
 - GPU voltage isn't shown: NVML doesn't provide it. Laptop GPUs usually don't report a fan.
 - Enable **Watch the GPU in the background** in Settings → Activities to fill the GPU chart
   while the notch is closed. This can keep a laptop's GPU awake.
@@ -137,14 +156,16 @@ and the only file it writes is `%APPDATA%\WinNotch\settings.ini` (your choices).
 | --- | --- |
 | `Notch.cs` | Program entry, the notch window: shape, animation, layout, header, dragging, menu |
 | `Detail.cs` | The detail view: history, cards and charts |
-| `Activities.cs` | The live-activity framework: queue, priorities, crossfade, tint |
+| `Activities.cs` | The live-activity framework: queue, priorities, crossfade, tint, the island |
 | `LiveActivities.cs` | The activities themselves (volume, charger, Bluetooth, alerts...) and their drawing |
 | `Audio.cs` | Core Audio: output volume and mute, input mute, default-device changes |
 | `Watchers.cs` | Brightness (WMI) and Bluetooth (WinRT device watcher) |
 | `Media.cs` | Windows' media sessions: tracks, covers, timeline, play/pause/skip/seek |
-| `NowPlaying.cs` | The Media item, the song-change activity and the Now Playing card |
-| `Sensors.cs` | CPU and GPU sensors, and the ETW frame counter |
-| `Startup.cs` | Launch at login and the global shortcut |
+| `NowPlaying.cs` | The Media item, its controls and the song-change popup |
+| `MusicView.cs` | The music view: layout, controls, seeking and volume |
+| `Modes.cs` | The modes and their shortcut, click-through, opacity, the tray icon |
+| `Sensors.cs` | CPU and GPU sensors (NVML, GPU Engine counters), and the ETW frame counter |
+| `Startup.cs` | Launch at login and the global shortcuts |
 | `SettingsWindow.cs` | The settings window |
 | `build.ps1` | Builds `WinNotch.exe` with the system C# compiler |
 | `docs/` | Images for this README (made with `--snapshot`) |
@@ -153,10 +174,11 @@ and the only file it writes is `%APPDATA%\WinNotch\settings.ini` (your choices).
 
 | Option | Does |
 | --- | --- |
-| `--bump`, `--auto`, `--notch` | Use that mode for this run, without saving it |
+| `--bump`, `--auto`, `--notch`, `--charts` | Use that mode for this run, without saving it |
 | `--settings [general\|content\|activities]` | Open the settings window at launch |
 | `--autostart on\|off` | Turn launch at login on or off, then exit |
 | `--detail` | Open the detail view after a few seconds and keep it open |
+| `--music` | Open the music view shortly after launch (as Ctrl+Alt+M does) |
 | `--media-demo` | Use made-up players instead of the real ones (for screenshots) |
 | `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `hot`, `battery`, `song`. With `--debug`, every frame's shape is logged |
 | `--snapshot file.png` | Save just the notch (transparent background) once it settles, then exit |
