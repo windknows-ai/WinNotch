@@ -58,6 +58,7 @@ namespace WinNotch
         {
             get
             {
+                if (mode == NotchMode.AlwaysMusic) return true;
                 return detailPage == DetailPage.Music ? musicPinned
                     : mode == NotchMode.AlwaysDetail || (musicExpanded && musicPinned);
             }
@@ -112,6 +113,13 @@ namespace WinNotch
         /// The second shortcut.
         void ToggleMusic()
         {
+            // In Always open with music, the music key closes it by going back to your default mode.
+            if (mode == NotchMode.AlwaysMusic)
+            {
+                SetMode(defaultMode, true);
+                Evaluate();
+                return;
+            }
             if (MusicFull) CloseMusic();
             else OpenMusic(true);
         }

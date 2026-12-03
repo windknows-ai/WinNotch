@@ -24,7 +24,7 @@ namespace WinNotch
         bool clickThrough;
         NotifyIcon tray;
 
-        internal bool AlwaysOpen { get { return mode == NotchMode.AlwaysNotch || mode == NotchMode.AlwaysDetail; } }
+        internal bool AlwaysOpen { get { return mode == NotchMode.AlwaysNotch || mode == NotchMode.AlwaysDetail || mode == NotchMode.AlwaysMusic; } }
         internal int NotchOpacity { get { return opacity; } }
 
         static string ModeName(NotchMode value)
@@ -34,6 +34,7 @@ namespace WinNotch
                 case NotchMode.Auto: return "Auto";
                 case NotchMode.AlwaysNotch: return "Always open";
                 case NotchMode.AlwaysDetail: return "Always open with charts";
+                case NotchMode.AlwaysMusic: return "Always open with music";
                 default: return "Default";
             }
         }
@@ -47,16 +48,19 @@ namespace WinNotch
             if (int.TryParse(Settings.Get("opacity"), out value)) opacity = Math.Max(30, Math.Min(100, value));
         }
 
-        /// The shortcut: the next mode in the cycle, named briefly in the notch.
+        /// The shortcut: the next mode in the cycle (your default → always open → with charts →
+        /// with music → your default), named briefly in the notch.
         void CycleMode()
         {
             NotchMode next;
             if (mode == NotchMode.AlwaysNotch) next = NotchMode.AlwaysDetail;
-            else if (mode == NotchMode.AlwaysDetail) next = defaultMode;
+            else if (mode == NotchMode.AlwaysDetail) next = NotchMode.AlwaysMusic;
+            else if (mode == NotchMode.AlwaysMusic) next = defaultMode;
             else next = NotchMode.AlwaysNotch;
             SetMode(next, true);
             Evaluate();
-            ShowMessage("mode", ModeName(next), next == NotchMode.AlwaysNotch || next == NotchMode.AlwaysDetail ? "hold Ctrl to click it" : null, 1.6);
+            bool open = next == NotchMode.AlwaysNotch || next == NotchMode.AlwaysDetail || next == NotchMode.AlwaysMusic;
+            ShowMessage("mode", ModeName(next), open ? "hold Ctrl to click it" : null, 1.6);
             Program.Log("mode: " + next);
         }
 

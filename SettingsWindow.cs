@@ -141,12 +141,13 @@ namespace WinNotch
                 "Default — opens when you point at it",
                 "Always open",
                 "Always open with charts",
+                "Always open with music",
                 "Auto — notch on the desktop, bump over windows",
             });
             modeBox.SelectedIndexChanged += delegate
             {
                 if (loading) return;
-                var modes = new[] { NotchMode.AlwaysBump, NotchMode.AlwaysNotch, NotchMode.AlwaysDetail, NotchMode.Auto };
+                var modes = new[] { NotchMode.AlwaysBump, NotchMode.AlwaysNotch, NotchMode.AlwaysDetail, NotchMode.AlwaysMusic, NotchMode.Auto };
                 notch.ChooseMode(modes[modeBox.SelectedIndex]);
             };
 
@@ -270,7 +271,7 @@ namespace WinNotch
 
         void ShowShortcuts()
         {
-            string[] purpose = { "Cycles the modes: your default, Always open, Always open with charts.", "Shows only the music view, until pressed again." };
+            string[] purpose = { "Cycles the modes: your default, Always open, with charts, with music.", "Shows only the music view, until pressed again." };
             for (int which = 0; which < 2; which++)
             {
                 if (recording && recordingWhich == which) continue;
@@ -478,7 +479,7 @@ namespace WinNotch
             loading = true;
             try
             {
-                var modes = new[] { NotchMode.AlwaysBump, NotchMode.AlwaysNotch, NotchMode.AlwaysDetail, NotchMode.Auto };
+                var modes = new[] { NotchMode.AlwaysBump, NotchMode.AlwaysNotch, NotchMode.AlwaysDetail, NotchMode.AlwaysMusic, NotchMode.Auto };
                 modeBox.SelectedIndex = Array.IndexOf(modes, notch.Mode);
                 UpdateModeStatus();
 

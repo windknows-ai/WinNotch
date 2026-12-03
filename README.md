@@ -39,7 +39,8 @@ Rest the pointer on it for a moment and it drops open into live charts:
   brightness changes, the song changes, the charger is plugged in or out, a Bluetooth device
   connects, Caps Lock or the microphone mute is switched, and when the CPU or GPU runs hot or the
   battery runs low.
-- **Four modes:** opens when pointed at (default); Auto; always open; always open with charts.
+- **Five modes:** opens when pointed at (default); Auto; always open; always open with charts;
+  always open with music.
   In the always-open modes clicks pass through the notch to what's behind it (hold Ctrl to use
   it), and popups come out in a small island below the notch instead of replacing it.
 - **Two global shortcuts:** Ctrl+Alt+N cycles the modes; Ctrl+Alt+M shows only the music view.
@@ -103,7 +104,7 @@ rights needed).
 | Click the Media item's cover or title | Open the music view (it closes when you move away) |
 | Click previous / play-pause / next in the header | Control the player |
 | In the music view | Click the cover to bring the player forward; previous / play / next; drag the progress bar to seek or the volume bar to set the volume; pick another app's cover; click the visualizer for the next style |
-| Ctrl+Alt+N | Next mode: your default → Always open → Always open with charts → your default |
+| Ctrl+Alt+N | Next mode: your default → Always open → with charts → with music → your default |
 | Ctrl+Alt+M | Show only the music view (or grow the Now Playing card, with the charts open); press again to close it |
 | Hold Ctrl (always-open modes) | Use the notch; otherwise clicks pass through it |
 
@@ -115,6 +116,7 @@ rights needed).
 | **Auto** | The notch while nothing covers its spot, the bump while a window does |
 | **Always open** | Always the notch; clicks pass through; popups show in the island below |
 | **Always open with charts** | The notch and its charts; clicks pass through; popups show in the island below |
+| **Always open with music** | The notch and the music view (the Now Playing card grown over the charts, coming from them); clicks pass through; the music key goes back to your default |
 
 The shortcut's cycle returns to Default or Auto, whichever you picked last.
 

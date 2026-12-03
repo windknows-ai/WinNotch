@@ -114,7 +114,7 @@ namespace WinNotch
     }
 
     /// AlwaysBump is the default (opens when pointed at); the names are what settings.ini stores.
-    enum NotchMode { Auto, AlwaysNotch, AlwaysBump, AlwaysDetail }
+    enum NotchMode { Auto, AlwaysNotch, AlwaysBump, AlwaysDetail, AlwaysMusic }
 
     /// What the open notch can show. Items are drawn in groups (see Group); the names are what
     /// settings.ini stores, so keep them stable.
@@ -858,6 +858,7 @@ namespace WinNotch
                 if (now > 4 && target > 0.5 && dTarget < 0.5) SetDetail(true);
             }
             else if (mode == NotchMode.AlwaysDetail && dTarget < 0.5 && dp < 0.02 && detailPage == DetailPage.Charts && !pendingPage.HasValue) SetDetail(true);
+            else if (mode == NotchMode.AlwaysMusic && dTarget < 0.5 && dp < 0.02 && !pendingPage.HasValue) OpenMusic(true);
             else if (dTarget > 0.5 && !KeepDetail && (!hovering || target < 0.5)) SetDetail(false);
             if (Program.ForceMusic && now > 1.5 && !musicTestShown)
             {
@@ -2231,10 +2232,12 @@ namespace WinNotch
             bumpItem = new ToolStripMenuItem("Default: opens when you point at it", null, delegate { SetMode(NotchMode.AlwaysBump, true); Evaluate(); });
             notchItem = new ToolStripMenuItem("Always open", null, delegate { SetMode(NotchMode.AlwaysNotch, true); Evaluate(); });
             chartsItem = new ToolStripMenuItem("Always open with charts", null, delegate { SetMode(NotchMode.AlwaysDetail, true); Evaluate(); });
+            musicModeItem = new ToolStripMenuItem("Always open with music", null, delegate { SetMode(NotchMode.AlwaysMusic, true); Evaluate(); });
             autoItem = new ToolStripMenuItem("Auto: notch on the desktop, bump over windows", null, delegate { SetMode(NotchMode.Auto, true); Evaluate(); });
             menu.Items.Add(bumpItem);
             menu.Items.Add(notchItem);
             menu.Items.Add(chartsItem);
+            menu.Items.Add(musicModeItem);
             menu.Items.Add(autoItem);
             menu.Items.Add(new ToolStripSeparator());
             showMenu = SubMenu("Show");
@@ -2448,22 +2451,28 @@ namespace WinNotch
         internal MeterStyle Meters { get { return meterStyle; } }
         internal bool Arranged { get { return order != null; } }
 
+        ToolStripMenuItem musicModeItem;
+
         void SetMode(NotchMode value, bool remember)
         {
+            bool wasMusic = mode == NotchMode.AlwaysMusic;
             mode = value;
             if (remember) Settings.Set("mode", value.ToString());
             autoItem.Checked = value == NotchMode.Auto;
             notchItem.Checked = value == NotchMode.AlwaysNotch;
             bumpItem.Checked = value == NotchMode.AlwaysBump;
             chartsItem.Checked = value == NotchMode.AlwaysDetail;
+            musicModeItem.Checked = value == NotchMode.AlwaysMusic;
             if (remember && (value == NotchMode.AlwaysBump || value == NotchMode.Auto))
             {
                 defaultMode = value;
                 Settings.Set("defaultMode", value.ToString());
             }
             // The charts open (or close) with the mode; click-through follows on the next poll.
+            if (value == NotchMode.AlwaysMusic) OpenMusic(true);
+            else if (wasMusic) CloseMusic(); // and the charts too, unless the mode keeps them
             if (value == NotchMode.AlwaysDetail) SetDetail(true);
-            else if (dTarget > 0.5 && !musicPinned) SetDetail(false);
+            else if (value != NotchMode.AlwaysMusic && dTarget > 0.5 && !musicPinned) SetDetail(false);
             hovering = false;
             coverageDirty = true; // Auto needs a fresh look at once (other modes ignore it)
         }
