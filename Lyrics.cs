@@ -59,8 +59,11 @@ namespace WinNotch
                 if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromDays(3)) return null;
             }
 
+            Program.Log("lyrics: looking up \"" + title + "\" by \"" + artist + "\", " + Math.Round(seconds) + " s");
             string lrc = Fetch(title, artist, album, seconds);
             if (lrc == null) return null; // a network error: try again next time
+            // Without a length the search can't tell versions apart: don't remember a miss.
+            if (lrc.Length == 0 && seconds <= 0) return null;
             Directory.CreateDirectory(Folder);
             File.WriteAllText(file, lrc.Length > 0 ? lrc : NotFound, new UTF8Encoding(false));
             return lrc.Length > 0 ? Parse(lrc) : null;
@@ -70,8 +73,7 @@ namespace WinNotch
         static string Fetch(string title, string artist, string album, double seconds)
         {
             var json = new JavaScriptSerializer();
-            // An exact match first (it wants the length), then a search, which also finds the
-            // song when the player names it a little differently.
+            // An exact match first (it wants the length)...
             if (seconds > 0)
             {
                 string exact = Get("get?track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(artist)
@@ -85,18 +87,44 @@ namespace WinNotch
                     if (!string.IsNullOrEmpty(synced)) return synced;
                 }
             }
-            string found2 = Search(json, title, artist, seconds);
-            if (found2 != "") return found2;
-            // Much of LRCLIB's Chinese is in traditional characters: try those too.
-            string tTitle = Traditional(title), tArtist = Traditional(artist);
-            if (tTitle == title && tArtist == artist) return "";
-            return Search(json, tTitle, tArtist, seconds);
+            // ...then searches, from strict to loose; the length keeps the wrong version out.
+            string clean = Clean(title);
+            var queries = new List<string>();
+            queries.Add("track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(artist));
+            if (clean != title) queries.Add("track_name=" + Uri.EscapeDataString(clean) + "&artist_name=" + Uri.EscapeDataString(artist));
+            // Much of LRCLIB's Chinese is in traditional characters.
+            string tClean = Traditional(clean), tArtist = Traditional(artist);
+            if (tClean != clean || tArtist != artist)
+                queries.Add("track_name=" + Uri.EscapeDataString(tClean) + "&artist_name=" + Uri.EscapeDataString(tArtist));
+            // Free text finds entries with the fields mixed up; only with a length to check against.
+            if (seconds > 0) queries.Add("q=" + Uri.EscapeDataString(clean + " " + artist));
+            foreach (string query in queries)
+            {
+                string found = Search(json, query, seconds);
+                if (found != "") return found; // lyrics, or null for a network error
+            }
+            return "";
+        }
+
+        static readonly Regex Suffix = new Regex(@"\s*([\(\[（【][^\)\]）】]*[\)\]）】]|-\s*(live|remix|伴奏|现场|live version).*)\s*$", RegexOptions.IgnoreCase);
+
+        /// The title without what players add after it: "(Live)", "（伴奏）", "[Remastered]", "- Live".
+        static string Clean(string title)
+        {
+            string clean = title;
+            for (int i = 0; i < 3; i++)
+            {
+                string next = Suffix.Replace(clean, "");
+                if (next == clean || next.Trim().Length == 0) break;
+                clean = next.Trim();
+            }
+            return clean;
         }
 
         /// The synced lyrics of the best search result; "" if none; null on a network error.
-        static string Search(JavaScriptSerializer json, string title, string artist, double seconds)
+        static string Search(JavaScriptSerializer json, string query, double seconds)
         {
-            string list = Get("search?track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(artist));
+            string list = Get("search?" + query);
             if (list == null) return null;
             var results = list.Length > 0 ? json.DeserializeObject(list) as object[] : null;
             if (results == null) return "";
@@ -238,6 +266,25 @@ namespace WinNotch
             lyricsKey = key;
             lyrics = null;
             lyricIndex = -1;
+            // Players update the title first and the length and album a moment later: wait
+            // for them to settle, then look up what's there.
+            if (lyricsTimer == null)
+            {
+                lyricsTimer = new System.Windows.Forms.Timer { Interval = 1500 };
+                lyricsTimer.Tick += delegate { lyricsTimer.Stop(); LookUpLyrics(); };
+            }
+            lyricsTimer.Stop();
+            lyricsTimer.Start();
+        }
+
+        System.Windows.Forms.Timer lyricsTimer;
+
+        void LookUpLyrics()
+        {
+            var now = NowPlaying;
+            if (!lyricsOn || now == null || !now.HasTrack) return;
+            string key = now.Title + "\n" + now.Artist;
+            if (key != lyricsKey) return; // changed again: its own timer is coming
             string title = now.Title, artist = now.Artist, album = now.Album;
             LyricsSource.Find(title, artist, album, now.Duration.TotalSeconds, lines =>
             {
