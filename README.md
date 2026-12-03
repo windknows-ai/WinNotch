@@ -21,8 +21,11 @@ Rest the pointer on it for a moment and it drops open into live charts:
   in the browser): cover, scrolling title, previous / play-pause / next and level bars that move
   with the sound. Click the cover or title for the **music view**, a page of its own: a large
   cover, title, artist and album, progress (drag to seek where the player allows it), large
-  controls, a volume bar, and the other apps' covers when several have media. When the song
-  changes, a popup animates the new cover and title in.
+  controls, a volume bar, the other apps' covers when several have media, and a **visualizer**
+  of what's playing (bars, mirrored bars, a wave, LED dots or an oscilloscope line; click it for
+  the next style). With the charts open, Now Playing is a card among them; click it and it grows
+  over the whole row into the music view. When the song changes, a popup animates the new cover
+  and title in.
 - **Arrange by dragging:** long-press a group in the open notch and drag it where you want it
   (the clock stays in the middle); long-press a chart card to reorder the cards.
 - **Bars or rings** for usage meters.
@@ -39,8 +42,8 @@ Rest the pointer on it for a moment and it drops open into live charts:
 - **Launch at login**, a **settings window**, an **opacity** setting, a tray icon, and support
   for **any display** you pick.
 - **Light:** under 1% of one CPU core and about 75 MB while idle; animations run at your
-  display's refresh rate, and Now Playing's scrolling and level bars at 30 fps, only while
-  they're on screen.
+  display's refresh rate, Now Playing's scrolling and level bars at 30 fps and the visualizer at
+  60 fps, only while they're on screen.
 
 ![Ring meters](docs/notch-rings.png)
 
@@ -84,15 +87,16 @@ rights needed).
 | Do this | And |
 | --- | --- |
 | Push the pointer against the bump | The notch opens; move away and it tucks back |
-| Keep the pointer on the open notch for 2.5 s | The detail view opens with charts |
+| Keep the pointer on the open notch for 2.5 s | The detail view opens with charts (and a Now Playing card) |
+| Click the Now Playing card | It grows over the charts into the music view; the grid button in its corner shrinks it back |
 | Long-press a group, then drag | Move it; drop it anywhere, including across the clock |
 | Long-press a chart card, then drag | Reorder the cards |
 | Right-click the notch, the bump or the tray icon | Mode, Show, Display, Launch at login, Settings, Quit |
 | Click the Media item's cover or title | Open the music view (it closes when you move away) |
 | Click previous / play-pause / next in the header | Control the player |
-| In the music view | Click the cover to bring the player forward; previous / play / next; drag the progress bar to seek or the volume bar to set the volume; pick another app's cover |
+| In the music view | Click the cover to bring the player forward; previous / play / next; drag the progress bar to seek or the volume bar to set the volume; pick another app's cover; click the visualizer for the next style |
 | Ctrl+Alt+N | Next mode: your default → Always open → Always open with charts → your default |
-| Ctrl+Alt+M | Show only the music view; press again to close it |
+| Ctrl+Alt+M | Show only the music view (or grow the Now Playing card, with the charts open); press again to close it |
 | Hold Ctrl (always-open modes) | Use the notch; otherwise clicks pass through it |
 
 **Modes** (right-click menu or Settings → General):
@@ -116,7 +120,7 @@ greyed out with the reason.
 | GPU | Usage, temperature, clock speed, power, fan speed | Usage: the "GPU Engine" performance counters of the NVIDIA adapter, busiest engine (as Task Manager), else NVML. The rest: NVML. While the notch is open or background GPU monitoring is enabled |
 | Frame rate | FPS, 1% low | DXGI and D3D9 present events of the app in front (or the child process that draws for it, as browsers do) |
 | Network | Download and upload speed | Wi-Fi and Ethernet adapters |
-| Now Playing | Cover, title, level bars | Windows' media sessions (System Media Transport Controls); levels from the output's Core Audio peak meter |
+| Now Playing | Cover, title, level bars, visualizer | Windows' media sessions (System Media Transport Controls); levels from the output's Core Audio peak meter; the visualizer from a WASAPI loopback capture of the default output (FFT into 64 bands) |
 | | Clock, date, battery | |
 
 **Live activities** (Settings → Activities, each can be turned off):
@@ -141,6 +145,8 @@ Notes:
 - CPU temperature is the hottest ACPI thermal zone, which follows the CPU on laptops.
 - 1% low is the average rate of the slowest 1% of frames over the last 10 seconds.
 - Lyrics aren't shown: Windows' media sessions don't carry them.
+- The visualizer style is under Settings → Content or right-click → Show → Visualizer (or Off).
+  It reads the sound only while it's on screen and something plays.
 - GPU voltage isn't shown: NVML doesn't provide it. Laptop GPUs usually don't report a fan.
 - Enable **Watch the GPU in the background** in Settings → Activities to fill the GPU chart
   while the notch is closed. This can keep a laptop's GPU awake.
@@ -148,7 +154,8 @@ Notes:
 ## Privacy
 
 WinNotch makes no network requests and collects nothing. Everything it reads stays on your PC,
-and the only file it writes is `%APPDATA%\WinNotch\settings.ini` (your choices).
+and the only file it writes is `%APPDATA%\WinNotch\settings.ini` (your choices). The visualizer
+analyzes the sound in memory as it plays; nothing is recorded or saved.
 
 ## Project layout
 
@@ -162,7 +169,8 @@ and the only file it writes is `%APPDATA%\WinNotch\settings.ini` (your choices).
 | `Watchers.cs` | Brightness (WMI) and Bluetooth (WinRT device watcher) |
 | `Media.cs` | Windows' media sessions: tracks, covers, timeline, play/pause/skip/seek |
 | `NowPlaying.cs` | The Media item, its controls and the song-change popup |
-| `MusicView.cs` | The music view: layout, controls, seeking and volume |
+| `MusicView.cs` | The music view and the Now Playing card: layout, growing over the charts, controls, seeking and volume |
+| `Visualizer.cs` | The visualizer: WASAPI loopback capture, FFT, and its styles |
 | `Modes.cs` | The modes and their shortcut, click-through, opacity, the tray icon |
 | `Sensors.cs` | CPU and GPU sensors (NVML, GPU Engine counters), and the ETW frame counter |
 | `Startup.cs` | Launch at login and the global shortcuts |

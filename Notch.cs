@@ -294,6 +294,7 @@ namespace WinNotch
             LoadShortcuts();
             LoadModeSettings();
             LoadCardOrder();
+            LoadVisualizer();
             TwoRows = Settings.Get("twoRows") == bool.TrueString;
             foreach (string name in (Settings.Get("lowerRow") ?? "").Split(','))
             {
@@ -436,6 +437,7 @@ namespace WinNotch
             UnregisterShortcuts();
             StopLive();
             mediaTimer.Stop();
+            spectrum.Stop();
             RemoveTray();
             DestroySurface();
             DeleteFonts();
@@ -481,7 +483,7 @@ namespace WinNotch
             }
             catch { dpiX = 96; }
             displayScale = dpiX / 96f;
-            canvasH = (int)Math.Ceiling((2 * RowHeight + Math.Max(DetailH, MusicH) + IslandH + 8 + ShadowPad) * displayScale);
+            canvasH = (int)Math.Ceiling((2 * RowHeight + Math.Max(ExpandedH, MusicH) + IslandH + 8 + ShadowPad) * displayScale);
             canvasW = 0;
             groupX.Clear(); // pixel positions from another scale; they re-seed in place
             UpdateTargetWidth();
@@ -1041,7 +1043,8 @@ namespace WinNotch
             UpdateLayout();
             bool layoutSettled = StepLayout(dt);
             bool activitySettled = StepActivity(dt);
-            bool settled = widthSettled && layoutSettled && detailSettled && activitySettled && !dragging
+            bool expandSettled = StepExpand(dt);
+            bool settled = widthSettled && layoutSettled && detailSettled && activitySettled && expandSettled && !dragging
                 && Math.Abs(p - target) < 0.0004 && Math.Abs(v) < 0.004;
             if (settled)
             {
@@ -1676,6 +1679,7 @@ namespace WinNotch
             float cards = alpha * Clamp01((dq - 0.35f) / 0.65f);
             detailHits.Clear(); // what's drawn records its clickable parts
             detailHitNames.Clear();
+            visualizerDrawn = false;
             if (cards > 0)
             {
                 // Laid out at the open size, so nothing slides while the shape grows or shrinks:
@@ -1733,7 +1737,7 @@ namespace WinNotch
             bool detailOpen = dTarget > 0.5 && dp > 0.9;
             if (detailOpen && e.Y > NotchH * scale)
             {
-                if (!OnDetailPress(e.Location) && detailPage == DetailPage.Charts) OnCardPress(e.Location);
+                if (!OnDetailPress(e.Location) && detailPage == DetailPage.Charts && !musicExpanded) OnCardPress(e.Location);
                 return;
             }
             if (target < 0.5 || p < 0.9 || activityMix > 0.05 || (!detailOpen && (dTarget > 0.5 || dp > 0.05))) return;
@@ -1775,7 +1779,7 @@ namespace WinNotch
             if (dragging) EndDrag();
             else if (click && pressGroup == Group.Media)
             {
-                if (musicOpen) CloseMusic();
+                if (MusicFull) CloseMusic();
                 else OpenMusic(false);
             }
         }
@@ -2267,6 +2271,19 @@ namespace WinNotch
             meters.DropDownItems.Add(barItem);
             meters.DropDownItems.Add(ringItem);
             showMenu.DropDownItems.Add(meters);
+            var visMenu = SubMenu("Visualizer");
+            foreach (VisualizerStyle style in Enum.GetValues(typeof(VisualizerStyle)))
+            {
+                var chosen = style;
+                var item = new ToolStripMenuItem(VisualizerName(style));
+                item.Click += delegate { SetVisualizer(chosen); };
+                visMenu.DropDownItems.Add(item);
+            }
+            visMenu.DropDownOpening += delegate
+            {
+                foreach (ToolStripMenuItem item in visMenu.DropDownItems) item.Checked = item.Text == VisualizerName(visualizer);
+            };
+            showMenu.DropDownItems.Add(visMenu);
             var reset = new ToolStripMenuItem("Reset arrangement", null, delegate { ResetArrangement(); });
             showMenu.DropDownOpening += delegate { reset.Enabled = order != null; };
             showMenu.DropDownItems.Add(reset);

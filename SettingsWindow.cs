@@ -27,7 +27,7 @@ namespace WinNotch
         readonly Dictionary<Item, string> itemLabels = new Dictionary<Item, string>();
         readonly ToolTip tips = new ToolTip();
 
-        ComboBox modeBox, displayBox;
+        ComboBox modeBox, displayBox, visualizerBox;
         CheckBox autostartBox, twoRowsBox;
         TrackBar opacityBar;
         Label opacityValue;
@@ -323,7 +323,31 @@ namespace WinNotch
             ringRadio.CheckedChanged += delegate { if (!loading && ringRadio.Checked) notch.SetMeterStyle(NotchWindow.MeterStyle.Ring); };
             ry += S(40);
 
-            resetButton = FlatButton(page, "Reset arrangement", new Rectangle(right, ry, S(170), S(30)));
+            var vis = Label(page, "MUSIC VISUALIZER", right, ry);
+            vis.ForeColor = Muted;
+            vis.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+            ry += S(22);
+            visualizerBox = new ComboBox
+            {
+                Bounds = new Rectangle(right, ry, S(190), S(28)),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Field,
+                ForeColor = Color.White,
+            };
+            visualizerBox.Items.AddRange(new object[] { "Off", "Bars", "Mirror", "Wave", "Dots", "Oscilloscope" });
+            visualizerBox.SelectedIndexChanged += delegate
+            {
+                if (!loading) notch.SetVisualizer((VisualizerStyle)visualizerBox.SelectedIndex);
+            };
+            page.Controls.Add(visualizerBox);
+            ry += S(32);
+            var visNote = Label(page, "In the music view. Click it there to try the next one.", right, ry);
+            visNote.MaximumSize = new Size(S(210), 0);
+            visNote.ForeColor = Muted;
+            ry += visNote.Height + S(16);
+
+            resetButton = FlatButton(page, "Reset arrangement", new Rectangle(left, ly, S(170), S(30)));
             resetButton.Click += delegate
             {
                 notch.ResetArrangement();
@@ -474,6 +498,7 @@ namespace WinNotch
                     pair.Value.Text = reason == null ? itemLabels[pair.Key] : itemLabels[pair.Key] + "  (not available)";
                     tips.SetToolTip(pair.Value, reason);
                 }
+                visualizerBox.SelectedIndex = (int)notch.Visualizer;
                 barRadio.Checked = notch.Meters == NotchWindow.MeterStyle.Bar;
                 ringRadio.Checked = notch.Meters == NotchWindow.MeterStyle.Ring;
                 resetButton.Enabled = notch.Arranged;

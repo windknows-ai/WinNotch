@@ -1,6 +1,10 @@
-// The music view: Now Playing on a page of its own, below the header, instead of a card among the
-// charts. Opened with a click on the header's Media item (closes again when the pointer leaves,
-// like the charts) or with Ctrl+Alt+M (stays until pressed again).
+// The music view: Now Playing on a page of its own below the header, opened with a click on the
+// header's Media item (closes again when the pointer leaves, like the charts) or with the music
+// shortcut (stays until pressed again).
+//
+// With the charts open, Now Playing is one of the cards: a small cover, the title, a strip of the
+// visualizer and the controls. A click on it grows it over the whole row of charts into the full
+// music view (a button in its corner shrinks it back).
 //
 // Laid out after Bubble's player: a large cover with the app's icon on it; title, artist and
 // album; a thin progress bar with elapsed and remaining time; large solid transport controls;
@@ -17,7 +21,8 @@ namespace WinNotch
 
     sealed partial class NotchWindow
     {
-        const float MusicH = 160f, MusicW = 600f;
+        const float MusicH = 160f, MusicW = 600f, MusicVisW = 820f;
+        const float ExpandedH = 172f; // the charts' height with the music card grown over them
 
         DetailPage detailPage = DetailPage.Charts;
         DetailPage? pendingPage;
@@ -27,17 +32,54 @@ namespace WinNotch
         bool volumeDragging, musicTestShown;
         RectangleF volumeBar;
         float volumeFraction;
+        /// The music card grown over the charts, and how far along that is (0..1).
+        bool musicExpanded;
+        float expandMix;
+        double visNameUntil;
 
         bool musicOpen { get { return detailPage == DetailPage.Music && dTarget > 0.5; } }
-        bool MusicShowing { get { return detailPage == DetailPage.Music && (dTarget > 0.5 || dp > 0.05); } }
-        float DetailHeight { get { return detailPage == DetailPage.Music ? MusicH : DetailH; } }
+        /// The full music view is open: its own page, or the card grown over the charts.
+        bool MusicFull { get { return musicOpen || (detailPage == DetailPage.Charts && musicExpanded && dTarget > 0.5); } }
+        bool MusicShowing
+        {
+            get
+            {
+                bool open = dTarget > 0.5 || dp > 0.05;
+                return open && (detailPage == DetailPage.Music || (musicExpanded && expandMix > 0.5f));
+            }
+        }
+        float DetailHeight
+        {
+            get { return detailPage == DetailPage.Music ? MusicH : Lerp(DetailH, ExpandedH, EaseInOut(expandMix)); }
+        }
+        float MusicWidth { get { return visualizer != VisualizerStyle.Off ? MusicVisW : MusicW; } }
         /// Whether the open detail stays when the pointer leaves.
-        bool KeepDetail { get { return detailPage == DetailPage.Music ? musicPinned : mode == NotchMode.AlwaysDetail; } }
+        bool KeepDetail
+        {
+            get
+            {
+                return detailPage == DetailPage.Music ? musicPinned
+                    : mode == NotchMode.AlwaysDetail || (musicExpanded && musicPinned);
+            }
+        }
+
+        static float EaseInOut(float t)
+        {
+            t = Math.Max(0, Math.Min(1, t));
+            return t < 0.5f ? 4 * t * t * t : 1 - (float)Math.Pow(-2 * t + 2, 3) / 2;
+        }
 
         /// pinned: from the shortcut (stays); otherwise from a click (closes when left).
         void OpenMusic(bool pinned)
         {
             if (musicOpen) { musicPinned |= pinned; return; }
+            // The charts are open with a Now Playing card: grow it over them.
+            if (detailPage == DetailPage.Charts && dTarget > 0.5 && !pendingPage.HasValue && CardGroups().Contains(Group.Media))
+            {
+                musicPinned |= pinned;
+                ExpandMusic();
+                return;
+            }
             if (dTarget > 0.5 || dp > 0.05)
             {
                 // The charts are open: fold them away first, then open the music view.
@@ -56,6 +98,11 @@ namespace WinNotch
 
         void CloseMusic()
         {
+            if (detailPage == DetailPage.Charts && musicExpanded)
+            {
+                CollapseMusic();
+                return;
+            }
             musicPinned = false;
             if (musicOpen) SetDetail(false);
             Evaluate();
@@ -65,7 +112,7 @@ namespace WinNotch
         /// The second shortcut.
         void ToggleMusic()
         {
-            if (musicOpen) CloseMusic();
+            if (MusicFull) CloseMusic();
             else OpenMusic(true);
         }
 
@@ -73,6 +120,13 @@ namespace WinNotch
         void SettlePages()
         {
             if (dTarget > 0.5 || dp > 0.02) return;
+            // Folded away: the next time the charts open, they open as charts.
+            if (musicExpanded || expandMix > 0)
+            {
+                musicExpanded = false;
+                expandMix = 0;
+                if (detailPage == DetailPage.Charts) musicPinned = false;
+            }
             if (pendingPage.HasValue)
             {
                 detailPage = pendingPage.Value;
@@ -89,14 +143,52 @@ namespace WinNotch
             }
         }
 
+        void ExpandMusic()
+        {
+            if (musicExpanded) return;
+            musicExpanded = true;
+            cardPressing = cardDragging = false;
+            Program.Log("music: expanded over the charts" + (musicPinned ? " (pinned)" : ""));
+            StartAnimation();
+        }
+
+        void CollapseMusic()
+        {
+            if (!musicExpanded) return;
+            musicExpanded = false;
+            musicPinned = false;
+            Program.Log("music: back to the charts");
+            StartAnimation();
+        }
+
+        /// From Frame: grows or shrinks the music card (0.4 s). True when settled.
+        bool StepExpand(double dt)
+        {
+            float goal = musicExpanded ? 1 : 0;
+            float step = (float)(dt / 0.4);
+            expandMix = goal > expandMix ? Math.Min(goal, expandMix + step) : Math.Max(goal, expandMix - step);
+            return expandMix == goal;
+        }
+
         // MARK: Drawing
 
+        /// The music page: the panel inside the notch's straight sides.
         void DrawMusicView(float x0, float w, float h, float rt, float alpha)
         {
             float s = scale;
-            var now = NowPlaying;
             float top = NotchH * s + 6 * s, bottom = h - 16 * s;
             float left = x0 + rt + 16 * s, right = x0 + w - rt - 16 * s;
+            DrawMusicPanel(RectangleF.FromLTRB(left, top, right, bottom), alpha, false);
+        }
+
+        /// The full music view in a rectangle: cover, text and controls, the visualizer to their
+        /// right when there's room, and the other players' covers at the far right. `expanded`:
+        /// grown over the charts (it gets a button back to them).
+        void DrawMusicPanel(RectangleF area, float alpha, bool expanded)
+        {
+            float s = scale;
+            var now = NowPlaying;
+            float top = area.Top, bottom = area.Bottom, left = area.Left, right = area.Right;
             float panel = bottom - top;
             if (panel < 40 * s || right - left < 200 * s) return;
 
@@ -122,19 +214,38 @@ namespace WinNotch
                 }
             }
 
+            // Back to the charts: a small round button with a grid, in the top right corner.
+            float column = right, columnTop = top;
+            if (expanded)
+            {
+                float b = 26 * s, bx = right - b, by = top;
+                using (var fill = new SolidBrush(Gray(44, alpha))) cg.FillEllipse(fill, bx, by, b, b);
+                using (var ink = new SolidBrush(Gray(215, alpha)))
+                {
+                    float q = 4.6f * s, g = 2.2f * s, ox = bx + b / 2 - q - g / 2, oy = by + b / 2 - q - g / 2;
+                    for (int i = 0; i < 4; i++)
+                        using (var sq = RoundRect(new RectangleF(ox + (i % 2) * (q + g), oy + (i / 2) * (q + g), q, q), 1.2f * s))
+                            cg.FillPath(ink, sq);
+                }
+                AddHit(new RectangleF(bx - 4 * s, by - 4 * s, b + 8 * s, b + 8 * s), pt => CollapseMusic(), "charts");
+                column = right - b - 14 * s;
+                columnTop = top + b + 8 * s;
+            }
+
             // Other players: a column of their covers at the right.
-            float column = right;
             var sources = MediaSources;
             if (sources.Count > 1)
             {
                 float chip = 30 * s, gap = 7 * s;
-                column = right - chip - 14 * s;
-                float cy = top;
-                for (int i = 0; i < Math.Min(4, sources.Count); i++)
+                float cx0 = expanded ? right - (26 * s + chip) / 2 : right - chip;
+                if (!expanded) column = right - chip - 14 * s;
+                float cy = columnTop;
+                int most = (int)((bottom - columnTop + gap) / (chip + gap));
+                for (int i = 0; i < Math.Min(most, sources.Count); i++)
                 {
                     var source = sources[i];
                     bool shown = now != null && source.Id == now.Id;
-                    float cx = right - chip;
+                    float cx = cx0;
                     DrawCover(source, cx, cy, chip, 7 * s, alpha * (shown ? 1 : 0.75f));
                     if (shown)
                         using (var ring = new Pen(Dim(Color.White, alpha), 1.6f * s))
@@ -151,6 +262,26 @@ namespace WinNotch
 
             int x = (int)Math.Round(left + cover + 20 * s), end = (int)Math.Round(column);
             int room = end - x;
+
+            // The visualizer takes the room right of the text, when there's enough of it.
+            const float TextW = 330f, VisGap = 28f;
+            float visW = room - (TextW + VisGap) * s;
+            if (visualizer != VisualizerStyle.Off && visW >= 140 * s)
+            {
+                var vis = new RectangleF(x + (TextW + VisGap) * s, top + 8 * s, visW, panel - 16 * s);
+                DrawVisualizer(vis, now != null ? now.Accent : Color.White, alpha, now != null && now.Playing);
+                if (Now < visNameUntil)
+                {
+                    // The style's name, for a moment after a click changed it.
+                    float fade = (float)Math.Min(1, (visNameUntil - Now) / 0.4);
+                    PutText(VisualizerName(visualizer), fontSmall, 200, alpha * fade, (int)Math.Round(vis.Right),
+                        (int)Math.Round(vis.Y + 2 * s), 1, true, (int)Math.Round(vis.Y - 14 * s));
+                }
+                AddHit(vis, pt => { CycleVisualizer(); visNameUntil = Now + 1.4; }, "visualizer");
+                end = x + (int)Math.Round(TextW * s);
+                room = end - x;
+            }
+
             if (now == null || !now.HasTrack)
             {
                 PutText(now == null ? "Nothing playing" : now.AppName, fontTitle, 170, alpha, x, (int)Math.Round(top + 30 * s), -1, true, (int)Math.Round(top));
@@ -213,10 +344,90 @@ namespace WinNotch
             if (audio != null) AddHit(new RectangleF(vx - 6 * s, volY - 10 * s, vw + 12 * s, 20 * s), BeginVolume, "volume");
         }
 
+        /// The Now Playing card among the charts: a small cover with the title and artist, a strip
+        /// of the visualizer (or the progress, with it off) and the controls. A click on it (not on
+        /// a button) grows it into the full music view; see OnCardRelease.
+        void DrawMediaCard(RectangleF r, float alpha)
+        {
+            float s = scale, pad = CardPad * s;
+            var now = NowPlaying;
+            float cover = 34 * s, cx = r.X + pad, cy = r.Y + pad;
+            DrawCover(now, cx, cy, cover, 7 * s, alpha);
+            int x = (int)Math.Round(cx + cover + 9 * s), right = (int)Math.Round(r.Right - pad);
+            int room = right - x;
+            bool hasTrack = now != null && now.HasTrack;
+            int titleTop = (int)Math.Round(cy - 2 * s), titleBottom = titleTop + (int)Math.Round(19 * s);
+            int lineBottom = titleBottom + (int)Math.Round(16 * s);
+            if (!hasTrack)
+            {
+                PutText(Fit(now == null ? "Nothing playing" : now.AppName, fontBody, room), fontBody, 170, alpha, x, titleBottom, -1, true, titleTop);
+                PutText(Fit("Click for the music view", fontLabel, room), fontLabel, 110, alpha, x, lineBottom, -1, true, titleBottom);
+            }
+            else
+            {
+                PutText(Fit(now.Title, fontBody, room), fontBody, 250, alpha, x, titleBottom, -1, true, titleTop);
+                PutText(Fit(now.Artist, fontLabel, room), fontLabel, 150, alpha, x, lineBottom, -1, true, titleBottom);
+            }
+
+            // The controls along the bottom, the visualizer between them and the title.
+            float controlsY = r.Bottom - pad - 9 * s;
+            float stripTop = cy + cover + 6 * s, stripBottom = controlsY - 14 * s;
+            var strip = new RectangleF(cx, stripTop, r.Right - pad - cx, stripBottom - stripTop);
+            if (visualizer != VisualizerStyle.Off && strip.Height >= 8 * s)
+                DrawVisualizer(strip, now != null ? now.Accent : Color.White, alpha, now != null && now.Playing);
+            else if (hasTrack && now.Duration > TimeSpan.Zero)
+            {
+                float fraction = Math.Max(0, Math.Min(1, (float)(now.PositionNow.TotalSeconds / now.Duration.TotalSeconds)));
+                float bh = Math.Max(2, (float)Math.Round(3 * s)), by = strip.Y + strip.Height / 2 - bh / 2;
+                using (var track = new SolidBrush(Gray(55, alpha)))
+                using (var path = RoundRect(new RectangleF(strip.X, by, strip.Width, bh), bh / 2)) cg.FillPath(track, path);
+                using (var fill = new SolidBrush(Dim(Color.FromArgb(225, 225, 225), alpha)))
+                using (var path = RoundRect(new RectangleF(strip.X, by, Math.Max(bh, strip.Width * fraction), bh), bh / 2)) cg.FillPath(fill, path);
+            }
+            if (!hasTrack) return;
+            float center = r.X + r.Width / 2, spacing = Math.Min(40 * s, (r.Width - 2 * pad) / 3.2f);
+            Transport(TransportKind.Previous, center - spacing, controlsY, 10 * s, now.CanPrevious, alpha, () => media.Previous(now.Id), 16);
+            Transport(now.Playing ? TransportKind.Pause : TransportKind.Play, center, controlsY, 13 * s, now.CanPlayPause, alpha, () => TogglePlay(now), 16);
+            Transport(TransportKind.Next, center + spacing, controlsY, 10 * s, now.CanNext, alpha, () => media.Next(now.Id), 16);
+        }
+
+        /// The charts while the music card grows over them (or shrinks back): the other cards
+        /// fade, the card's rectangle grows to the whole row, and its small layout gives way to
+        /// the full one, which is laid out at its final size and revealed by the growing card.
+        void DrawExpanding(List<Group> cards, float left, float top, float right, float bottom, float cardW, float gap, float alpha)
+        {
+            float s = scale, e = EaseInOut(expandMix);
+            float radius = (DetailBottom - CardInset) * s;
+            var from = RectangleF.Empty;
+            float others = alpha * Clamp01(1 - e * 1.8f);
+            for (int i = 0; i < cards.Count; i++)
+            {
+                var rect = new RectangleF(left + i * (cardW + gap), top, cardW, bottom - top);
+                if (cards[i] == Group.Media) from = rect;
+                else if (others > 0.01f) DrawCard(cards[i], rect, others);
+            }
+            var full = RectangleF.FromLTRB(left, top, right, (NotchH + ExpandedH - CardInset) * s);
+            var card = RectangleF.FromLTRB(Lerp(from.Left, full.Left, e), top, Lerp(from.Right, full.Right, e), bottom);
+            using (var brush = new SolidBrush(Gray(21, alpha)))
+            using (var path = RoundRect(card, radius))
+                cg.FillPath(brush, path);
+
+            // The contents, clipped to the growing card.
+            cg.Flush(FlushIntention.Sync);
+            cg.SetClip(card);
+            Native.IntersectClipRect(contentDc, (int)Math.Floor(card.Left), (int)Math.Floor(card.Top), (int)Math.Ceiling(card.Right), (int)Math.Ceiling(card.Bottom));
+            float small = alpha * Clamp01(1 - e * 2.2f), large = alpha * Clamp01((e - 0.45f) / 0.55f);
+            if (small > 0.01f) DrawMediaCard(from, small);
+            if (large > 0.01f) DrawMusicPanel(RectangleF.Inflate(full, -12 * s, -12 * s), large, true);
+            cg.Flush(FlushIntention.Sync);
+            cg.ResetClip();
+            Native.SelectClipRgn(contentDc, IntPtr.Zero);
+        }
+
         enum TransportKind { Previous, Play, Pause, Next }
 
-        /// 鈼€鈼€  鈻? 鉂氣潥  鈻垛柖 as filled shapes (crisper than glyphs at this size).
-        void Transport(TransportKind kind, float cx, float cy, float size, bool enabled, float alpha, Action action)
+        /// Previous, play, pause and next as filled shapes (crisper than glyphs at this size).
+        void Transport(TransportKind kind, float cx, float cy, float size, bool enabled, float alpha, Action action, float reach = 22)
         {
             float s = scale;
             var color = enabled ? Dim(Color.FromArgb(245, 245, 245), alpha) : Gray(80, alpha);
@@ -247,7 +458,7 @@ namespace WinNotch
             }
             if (enabled)
             {
-                float target = 22 * s;
+                float target = reach * s;
                 AddHit(new RectangleF(cx - target, cy - target, 2 * target, 2 * target), pt => action(),
                     kind == TransportKind.Previous ? "previous" : kind == TransportKind.Next ? "next" : "playpause");
             }

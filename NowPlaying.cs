@@ -112,11 +112,12 @@ namespace WinNotch
             bool open = p > 0.9;
             bool headerShows = open && Shows(Item.Media) && (IslandMode || activityMix < 1) && dp < 0.05;
             bool musicShows = MusicShowing && dp > 0.5;
+            bool cardShows = detailPage == DetailPage.Charts && dp > 0.5 && Shows(Item.Media);
             bool songShows = open && activity != null && activity.Key == "song" && (activityMix > 0 || islandMix > 0);
-            if (!headerShows && !musicShows && !songShows) return false;
+            if (!headerShows && !musicShows && !cardShows && !songShows) return false;
             bool playing = now != null && now.Playing;
             bool scrolling = headerShows && marqueeText != null && Measure(marqueeText, fontValue) > MediaTitleW * scale;
-            return playing || scrolling || seeking || volumeDragging || LevelsMoving();
+            return playing || scrolling || seeking || volumeDragging || LevelsMoving() || VisualizerMoving() || Now < visNameUntil;
         }
 
         bool LevelsMoving()
@@ -129,6 +130,10 @@ namespace WinNotch
         void UpdateMediaTimer()
         {
             bool needed = MediaAnimating();
+            if (!needed && spectrum.Running) spectrum.Stop();
+            // The visualizer moves at 60 fps; the rest is fine at 30.
+            int interval = needed && visualizerDrawn && visualizer != VisualizerStyle.Off ? 16 : 33;
+            if (mediaTimer.Interval != interval) mediaTimer.Interval = interval;
             if (needed != mediaTimer.Enabled) mediaTimer.Enabled = needed;
         }
 
@@ -145,6 +150,7 @@ namespace WinNotch
                 float k = goal > levels[i] ? 0.55f : 0.18f;
                 levels[i] += (goal - levels[i]) * k;
             }
+            StepVisualizer(playing);
             if (!animating) Render();
         }
 

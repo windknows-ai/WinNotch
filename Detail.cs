@@ -58,7 +58,7 @@ namespace WinNotch
         float[] fpsHistory = new float[0];
         ulong memUsed, memTotal;
 
-        static readonly Group[] ChartGroups = { Group.Cpu, Group.Ram, Group.Gpu, Group.Fps, Group.Network };
+        static readonly Group[] ChartGroups = { Group.Cpu, Group.Ram, Group.Gpu, Group.Fps, Group.Network, Group.Media };
 
         static float CardMin(Group group) { return CardMinW; }
 
@@ -159,7 +159,14 @@ namespace WinNotch
 
         void OnCardRelease()
         {
+            // A click (released before the long press) on the Now Playing card grows it.
+            bool click = cardPressing;
             cardPressing = false;
+            if (click && cardDragGroup == Group.Media && !musicExpanded)
+            {
+                ExpandMusic();
+                return;
+            }
             if (!cardDragging) return;
             cardDragging = false;
             Capture = false;
@@ -178,7 +185,7 @@ namespace WinNotch
         /// Wide enough for every card at its minimum width, and never narrower than the header.
         float DetailWidth()
         {
-            if (detailPage == DetailPage.Music) return Math.Min(Math.Max(headerWTarget, MusicW), maxNotchW);
+            if (detailPage == DetailPage.Music) return Math.Min(Math.Max(headerWTarget, MusicWidth), maxNotchW);
             var cards = CardGroups();
             if (cards.Count == 0) return headerWTarget;
             float needed = (cards.Count - 1) * CardGap + 2 * (NotchTop + CardInset);
@@ -261,6 +268,11 @@ namespace WinNotch
             float gap = CardGap * s;
             float cardW = (right - left - (cards.Count - 1) * gap) / cards.Count;
             cardRects.Clear();
+            if (expandMix > 0 && cards.Contains(Group.Media))
+            {
+                DrawExpanding(cards, left, top, right, bottom, cardW, gap, alpha);
+                return;
+            }
             for (int i = 0; i < cards.Count; i++)
                 cardRects.Add(new KeyValuePair<Group, RectangleF>(cards[i], new RectangleF(left + i * (cardW + gap), top, cardW, bottom - top)));
             if (!cardDragging || !cards.Contains(cardDragGroup))
@@ -293,6 +305,11 @@ namespace WinNotch
             using (var brush = new SolidBrush(Gray(21, alpha)))
             using (var path = RoundRect(r, (DetailBottom - CardInset) * s))
                 cg.FillPath(brush, path);
+            if (group == Group.Media)
+            {
+                DrawMediaCard(r, alpha);
+                return;
+            }
 
             string title, value, detail;
             float[] series, second = null;
