@@ -181,23 +181,26 @@ namespace WinNotch
             float s = scale;
             int cx = (int)Math.Round(x0 + (NotchTop + 12) * s);
             bool lit = ShelfOpen || fileDragOver;
-            Color color = fileDragOver ? CpuColor : lit ? Color.FromArgb(235, 235, 235) : Color.FromArgb(120, 120, 120);
-            float cy = bottom / 2f + 0.5f * s, hw = 5.5f * s, hh = 4.5f * s;
-            using (var pen = new Pen(Dim(color, alpha), 1.1f * s) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+            Color color = fileDragOver ? CpuColor : lit ? Color.FromArgb(245, 245, 245) : Color.FromArgb(200, 200, 200);
+            // The size and stroke of the rings beside it (the timer's, the meters'): 15 DIPs
+            // across, 13 tall, outside edge to outside edge.
+            float stroke = 1.7f * s;
+            float cy = bottom / 2f, hw = 7.5f * s - stroke / 2, hh = 6.5f * s - stroke / 2;
+            using (var pen = new Pen(Dim(color, alpha), stroke) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
-                using (var box = RoundRect(new RectangleF(cx - hw, cy - hh, 2 * hw, 2 * hh), 2f * s)) cg.DrawPath(pen, box);
-                float slot = cy + 0.6f * s, dip = cy + 2.2f * s, d = 2.2f * s;
+                using (var box = RoundRect(new RectangleF(cx - hw, cy - hh, 2 * hw, 2 * hh), 3f * s)) cg.DrawPath(pen, box);
+                float slot = cy + 0.8f * s, dip = cy + 3f * s, d = 2.8f * s;
                 cg.DrawLines(pen, new[]
                 {
-                    new PointF(cx - hw, slot), new PointF(cx - d - 0.7f * s, slot), new PointF(cx - d, dip),
-                    new PointF(cx + d, dip), new PointF(cx + d + 0.7f * s, slot), new PointF(cx + hw, slot),
+                    new PointF(cx - hw, slot), new PointF(cx - d - 1f * s, slot), new PointF(cx - d, dip),
+                    new PointF(cx + d, dip), new PointF(cx + d + 1f * s, slot), new PointF(cx + hw, slot),
                 });
             }
             if (shelf.Count > 0)
             {
                 string count = shelf.Count > 9 ? "9+" : shelf.Count.ToString();
                 float bh = 10f * s, bw = Math.Max(bh, Measure(count, fontBadge) + 5 * s);
-                var badge = new RectangleF(cx + hw - 3.5f * s, cy - hh - 5.5f * s, bw, bh);
+                var badge = new RectangleF(cx + hw - 4f * s, cy - hh - 5f * s, bw, bh);
                 // A ring of the notch's black around it, so it sits on the icon's corner cleanly.
                 using (var cut = new SolidBrush(Dim(NotchBackground(), 1)))
                 using (var ring = RoundRect(RectangleF.Inflate(badge, 1.5f * s, 1.5f * s), bh / 2 + 1.5f * s)) cg.FillPath(cut, ring);
@@ -205,7 +208,7 @@ namespace WinNotch
                 using (var pill = RoundRect(badge, bh / 2)) cg.FillPath(fill, pill);
                 PutText(count, fontBadge, 0, alpha, (int)Math.Round(badge.X + badge.Width / 2), (int)Math.Round(badge.Bottom), 0, true, (int)Math.Round(badge.Y));
             }
-            int reach = (int)Math.Round(12 * s);
+            int reach = (int)Math.Round(14 * s);
             shelfButton = new Rectangle(cx - reach, 0, 2 * reach, bottom);
             AddHeaderHit(shelfButton, pt => { if (ShelfOpen) CloseShelf(); else OpenShelf(true); });
         }
