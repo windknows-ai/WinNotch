@@ -906,8 +906,9 @@ namespace WinNotch
             if (mode == NotchMode.Auto && (coverageDirty || now - lastCoverageCheck >= 0.5)) CheckCoverage();
             if (pollCount % 60 == 0 && !menu.Visible)
             {
-                // Other topmost windows can end up above us; quietly take the top back.
-                Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                // Other topmost windows can end up above us; quietly take the top back. All but
+                // the quick terminal: while it's up, the notch goes just under it.
+                Native.SetWindowPos(Handle, TerminalUp ? terminal.Handle : new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
             }
             Evaluate();
         }

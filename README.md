@@ -45,7 +45,7 @@ Rest the pointer on it for a moment and it drops open into live charts:
   work; full-screen programs (editors, password prompts) don't.
 - **Notifications to your phone** (optional): the pop-ups Windows shows at the bottom right are
   passed on through ntfy (Android, iPhone), Bark (iPhone) or a webhook of your own; by default
-  only while you're away (locked, or no input for 5 minutes).
+  only while you're away (locked, or no input for 5 minutes). [How to set it up](#notifications-to-your-phone).
 - **Arrange by dragging:** long-press a group in the open notch and drag it where you want it
   (the clock stays in the middle); long-press a chart card to reorder the cards.
 - **Bars or rings** for usage meters.
@@ -183,14 +183,56 @@ Notes:
   in traditional characters.
 - The visualizer style is under Settings → Music or right-click → Show → Visualizer (or Off).
   It reads the sound only while it's on screen and something plays.
-- Notifications to your phone (Settings → Phone): install the ntfy app and subscribe to a
-  topic, or the Bark app and copy its device key, then enter it in Settings and press **Send a
-  test**. Windows has to allow reading notifications ("Let apps access your notifications" in
-  Settings → Privacy & security → Notifications). The same notification within a minute is sent
-  once, and at most 20 a minute.
 - GPU voltage isn't shown: NVML doesn't provide it. Laptop GPUs usually don't report a fan.
 - Enable **Watch the GPU in the background** in Settings → Activities to fill the GPU chart
   while the notch is closed. This can keep a laptop's GPU awake.
+
+## Notifications to your phone
+
+WinNotch can pass the notifications Windows shows at the bottom right on to your phone. It sends
+them to a push service; an app for that service on your phone shows them. Set it up once, in
+Settings → Phone.
+
+**With ntfy** (iPhone or Android, free, no account):
+
+1. Install **ntfy** on your phone (App Store or Google Play).
+2. On the PC: Settings → Phone → Service: **ntfy**. A random topic name is filled in for you
+   (or type your own: long and random, since anyone who knows it can read it on ntfy.sh).
+3. On the phone: in ntfy, tap **+** and subscribe to **exactly that topic**, on the default
+   server (ntfy.sh). Allow notifications when it asks. Without this step nothing arrives: ntfy
+   only shows topics you've subscribed to.
+4. On the PC: press **Send a test**. It should show on the phone within seconds.
+
+Leave Server and Token empty unless you run your own ntfy server (then enter its address, and an
+access token if it needs one).
+
+**With Bark** (iPhone only, free, no account):
+
+1. Install **Bark** from the App Store, open it and allow notifications.
+2. It shows an address like `https://api.day.app/AbCdEf123/...`; copy the key, the part after
+   `api.day.app/`.
+3. On the PC: Settings → Phone → Service: **Bark**, paste it as the **Device key**, leave Server
+   empty.
+4. Press **Send a test**.
+
+**With a webhook:** enter a URL; each notification is POSTed to it as JSON
+(`app`, `title`, `body`, `time`), for your own scripts or a home server.
+
+Then:
+
+- **When it sends:** by default only while you're away (the PC is locked, or there's been no
+  mouse or keyboard input for 5 minutes); at the PC you've already seen them. Untick **Only while
+  I'm away** to get them all the time (also handy to try it out with a real notification).
+- **What it sends:** the app's name, the title and the text. Untick **Include the message text**
+  to send only the app and the title. **Skip apps** takes app names, comma-separated, as Windows
+  shows them (e.g. `Outlook, Teams`).
+- The same notification within a minute is sent once, and at most 20 go out a minute.
+- **Nothing arrives?** Check that the phone is subscribed to the same topic (ntfy) or has the
+  right key (Bark), and that notifications are allowed for the app in the phone's settings. In
+  the ntfy app, tap the topic: if the tests are listed there but didn't pop up, it's the phone's
+  notification settings. On the PC, Windows has to let apps read notifications: Settings →
+  Privacy & security → Notifications → **Let apps access your notifications** (Send a test says
+  so if it's off).
 
 ## Privacy
 

@@ -93,6 +93,14 @@ namespace WinNotch
             else if (!want) running = false;
         }
 
+        /// "winnotch-" and 20 random hex digits: a topic name nobody will guess.
+        public static string RandomTopic()
+        {
+            var bytes = new byte[10];
+            using (var random = RandomNumberGenerator.Create()) random.GetBytes(bytes);
+            return "winnotch-" + BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+        }
+
         /// The token is kept encrypted for this Windows user (DPAPI), not as plain text.
         public static string Protect(string token)
         {

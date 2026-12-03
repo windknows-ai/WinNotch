@@ -21,15 +21,21 @@ namespace WinNotch
     {
         QuickTerminal terminal;
 
+        bool TerminalUp { get { return terminal != null && !terminal.IsDisposed && terminal.Visible; } }
+
         void ToggleTerminal()
         {
             if (terminal == null || terminal.IsDisposed) terminal = new QuickTerminal();
             if (terminal.Visible && terminal.ContainsFocus) { terminal.HideTerminal(); return; }
             float s = displayScale;
             int w = (int)Math.Round(Math.Min(780 * s, screen.Width - 40 * s)), h = (int)Math.Round(340 * s);
-            // Under the notch, as if it came out of it.
-            var bounds = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y + (int)Math.Round((NotchH + 10) * s), w, h);
+            // Under the notch, as if it came out of it; under the charts or the music view too,
+            // when they're held open.
+            float drop = NotchH + (dTarget > 0.5 && KeepDetail ? DetailHeight : 0) + 10;
+            var bounds = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y + (int)Math.Round(drop * s), w, h);
             terminal.ShowTerminal(bounds, s);
+            // Above the notch, which keeps itself on top of everything else.
+            Native.SetWindowPos(Handle, terminal.Handle, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
         }
 
         void CloseTerminal()

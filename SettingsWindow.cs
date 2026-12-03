@@ -418,13 +418,17 @@ namespace WinNotch
             phoneServiceBox.SelectedIndexChanged += delegate
             {
                 if (loading) return;
-                Settings.Set("phoneService", ((PhoneService)phoneServiceBox.SelectedIndex).ToString().ToLowerInvariant());
+                var picked = (PhoneService)phoneServiceBox.SelectedIndex;
+                Settings.Set("phoneService", picked.ToString().ToLowerInvariant());
                 PhoneRelay.Reload();
                 UpdatePhoneFields();
+                // A topic nobody will guess, ready to type into the phone (saved as it's set).
+                if (picked == PhoneService.Ntfy && phoneTargetBox.Text.Trim().Length == 0) phoneTargetBox.Text = PhoneRelay.RandomTopic();
             };
-            phoneServiceNote = Label(page, "", S(120), y - S(12));
+            // How to set up the picked service, step by step.
+            phoneServiceNote = Label(page, "", S(24), y - S(6));
             phoneServiceNote.ForeColor = Muted;
-            y += S(40);
+            y += S(66);
 
             phoneServerLabel = Label(page, "Server", S(24), y + S(3));
             phoneServerBox = TextField(page, y, "phoneServer", false);
@@ -527,12 +531,29 @@ namespace WinNotch
                 c.Enabled = on;
             string[] notes =
             {
-                "",
-                "Subscribe to the same topic in the ntfy app. Leave Server empty for ntfy.sh.",
-                "Paste the key the Bark app shows. Leave Server empty for api.day.app.",
-                "Each one is POSTed to the URL as JSON: app, title, body, time.",
+                "Pick a service to see how to set it up.",
+                "1. Install the ntfy app on your phone.\n"
+                    + "2. In it, tap + and subscribe to the Topic below.\n"
+                    + "3. Press Send a test: it should arrive in seconds.",
+                "1. Install Bark on your iPhone; allow notifications.\n"
+                    + "2. Copy the key from its address: api.day.app/KEY/...\n"
+                    + "3. Paste it as the Device key below; Send a test.",
+                "Each notification is POSTed to the URL as JSON: app, title, body, time.",
             };
             phoneServiceNote.Text = notes[(int)service];
+            // Grey hints in the empty boxes.
+            Cue(phoneServerBox, service == PhoneService.Ntfy ? "ntfy.sh (leave empty)" : service == PhoneService.Bark ? "api.day.app (leave empty)" : "https://...");
+            Cue(phoneTokenBox, "Only for your own server");
+            Cue(phoneSkipBox, "None");
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, string lParam);
+
+        /// A grey hint shown while the box is empty (EM_SETCUEBANNER).
+        static void Cue(TextBox box, string hint)
+        {
+            SendMessage(box.Handle, 0x1501, IntPtr.Zero, hint);
         }
 
 // MARK: Activities
