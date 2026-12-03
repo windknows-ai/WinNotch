@@ -17,7 +17,7 @@ using System.Drawing.Drawing2D;
 
 namespace WinNotch
 {
-    enum DetailPage { Charts, Music, Shelf }
+    enum DetailPage { Charts, Music, Shelf, Timer }
 
     sealed partial class NotchWindow
     {
@@ -53,6 +53,7 @@ namespace WinNotch
             get
             {
                 return detailPage == DetailPage.Music ? MusicH : detailPage == DetailPage.Shelf ? ShelfH
+                    : detailPage == DetailPage.Timer ? TimerH
                     : Lerp(DetailH, ExpandedH, EaseInOut(expandMix));
             }
         }
@@ -63,6 +64,7 @@ namespace WinNotch
             get
             {
                 if (detailPage == DetailPage.Shelf) return shelfPinned || fileDragOver;
+                if (detailPage == DetailPage.Timer) return timerPinned;
                 if (mode == NotchMode.AlwaysMusic) return true;
                 return detailPage == DetailPage.Music ? musicPinned
                     : mode == NotchMode.AlwaysDetail || (musicExpanded && musicPinned);
@@ -144,15 +146,16 @@ namespace WinNotch
             {
                 detailPage = pendingPage.Value;
                 if (detailPage == DetailPage.Shelf) shelfPinned = pendingPin;
+                else if (detailPage == DetailPage.Timer) timerPinned = pendingPin;
                 else musicPinned = pendingPin;
                 pendingPage = null;
                 UpdateTargetWidth();
                 SetDetail(true);
             }
-            else if (detailPage == DetailPage.Music || detailPage == DetailPage.Shelf)
+            else if (detailPage != DetailPage.Charts)
             {
                 detailPage = DetailPage.Charts;
-                musicPinned = shelfPinned = false;
+                musicPinned = shelfPinned = timerPinned = false;
                 UpdateTargetWidth();
             }
         }
@@ -206,8 +209,9 @@ namespace WinNotch
             float panel = bottom - top;
             if (panel < 40 * s || right - left < 200 * s) return;
 
-            // Cover, with the player's icon in its corner.
+            // Cover, with the player's icon in its corner, glowing softly in its own color.
             float cover = panel;
+            if (now != null && now.Art != null) DrawGlow(new RectangleF(left, top, cover, cover), 12 * s, now.Accent, alpha);
             DrawCover(now, left, top, cover, 12 * s, alpha);
             if (now != null)
             {
@@ -433,9 +437,7 @@ namespace WinNotch
             }
             var full = RectangleF.FromLTRB(left, top, right, (NotchH + ExpandedH - CardInset) * s);
             var card = RectangleF.FromLTRB(Lerp(from.Left, full.Left, e), top, Lerp(from.Right, full.Right, e), bottom);
-            using (var brush = new SolidBrush(Gray(21, alpha)))
-            using (var path = RoundRect(card, radius))
-                cg.FillPath(brush, path);
+            FillCard(card, radius, alpha);
 
             // The contents, clipped to the growing card.
             cg.Flush(FlushIntention.Sync);
@@ -447,6 +449,21 @@ namespace WinNotch
             cg.Flush(FlushIntention.Sync);
             cg.ResetClip();
             Native.SelectClipRgn(contentDc, IntPtr.Zero);
+        }
+
+        /// A soft halo of color around a rectangle: faint layers, each a little larger, so it
+        /// builds up near the edge and fades out away from it.
+        void DrawGlow(RectangleF r, float radius, Color color, float alpha)
+        {
+            float s = scale;
+            const int layers = 14;
+            using (var brush = new SolidBrush(Color.Black))
+                for (int i = layers; i >= 1; i--)
+                {
+                    float grow = i * 1.5f * s;
+                    brush.Color = Color.FromArgb((int)(4.5f * alpha), color);
+                    using (var path = RoundRect(RectangleF.Inflate(r, grow, grow), radius + grow)) cg.FillPath(brush, path);
+                }
         }
 
         enum TransportKind { Previous, Play, Pause, Next }

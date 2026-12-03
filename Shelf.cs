@@ -170,8 +170,9 @@ namespace WinNotch
 
         // MARK: Drawing
 
-        /// The tray at the left end of the header, while the shelf holds anything: an inbox
-        /// outline (drawn, to match the pin's weight at the other end) and how many files.
+        /// The tray at the left end of the header, while the shelf holds anything: a small inbox
+        /// drawn at the pin's size, weight and grey, so the two ends of the header match, with
+        /// how many files as a badge on its corner.
         void DrawShelfButton(float x0, int bottom, float alpha)
         {
             shelfButton = Rectangle.Empty;
@@ -180,22 +181,31 @@ namespace WinNotch
             int cx = (int)Math.Round(x0 + (NotchTop + 12) * s);
             bool lit = ShelfOpen || fileDragOver;
             Color color = fileDragOver ? CpuColor : lit ? Color.FromArgb(235, 235, 235) : Color.FromArgb(120, 120, 120);
-            float cy = bottom / 2f, hw = 6.5f * s, hh = 5.5f * s;
-            using (var pen = new Pen(Dim(color, alpha), 1.25f * s) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+            float cy = bottom / 2f + 0.5f * s, hw = 5.5f * s, hh = 4.5f * s;
+            using (var pen = new Pen(Dim(color, alpha), 1.1f * s) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
-                using (var box = RoundRect(new RectangleF(cx - hw, cy - hh, 2 * hw, 2 * hh), 2.5f * s)) cg.DrawPath(pen, box);
-                float slot = cy + 0.8f * s, dip = cy + 2.6f * s, d = 2.6f * s;
+                using (var box = RoundRect(new RectangleF(cx - hw, cy - hh, 2 * hw, 2 * hh), 2f * s)) cg.DrawPath(pen, box);
+                float slot = cy + 0.6f * s, dip = cy + 2.2f * s, d = 2.2f * s;
                 cg.DrawLines(pen, new[]
                 {
-                    new PointF(cx - hw, slot), new PointF(cx - d - 0.8f * s, slot), new PointF(cx - d, dip),
-                    new PointF(cx + d, dip), new PointF(cx + d + 0.8f * s, slot), new PointF(cx + hw, slot),
+                    new PointF(cx - hw, slot), new PointF(cx - d - 0.7f * s, slot), new PointF(cx - d, dip),
+                    new PointF(cx + d, dip), new PointF(cx + d + 0.7f * s, slot), new PointF(cx + hw, slot),
                 });
             }
-            int right = (int)Math.Round(cx + hw);
             if (shelf.Count > 0)
-                right = PutText(shelf.Count.ToString(), fontSmall, lit ? 235 : 130, alpha, (int)Math.Round(cx + hw + 4 * s), bottom, -1, true);
+            {
+                string count = shelf.Count > 9 ? "9+" : shelf.Count.ToString();
+                float bh = 10f * s, bw = Math.Max(bh, Measure(count, fontBadge) + 5 * s);
+                var badge = new RectangleF(cx + hw - 3.5f * s, cy - hh - 5.5f * s, bw, bh);
+                // A ring of the notch's black around it, so it sits on the icon's corner cleanly.
+                using (var cut = new SolidBrush(Dim(NotchBackground(), 1)))
+                using (var ring = RoundRect(RectangleF.Inflate(badge, 1.5f * s, 1.5f * s), bh / 2 + 1.5f * s)) cg.FillPath(cut, ring);
+                using (var fill = new SolidBrush(lit ? Gray(240, alpha) : Gray(185, alpha)))
+                using (var pill = RoundRect(badge, bh / 2)) cg.FillPath(fill, pill);
+                PutText(count, fontBadge, 0, alpha, (int)Math.Round(badge.X + badge.Width / 2), (int)Math.Round(badge.Bottom), 0, true, (int)Math.Round(badge.Y));
+            }
             int reach = (int)Math.Round(12 * s);
-            shelfButton = Rectangle.FromLTRB(cx - reach, 0, Math.Max(cx + reach, right + (int)Math.Round(4 * s)), bottom);
+            shelfButton = new Rectangle(cx - reach, 0, 2 * reach, bottom);
             AddHeaderHit(shelfButton, pt => { if (ShelfOpen) CloseShelf(); else OpenShelf(true); });
         }
 

@@ -56,7 +56,7 @@ namespace WinNotch
         /// --media-demo: made-up players instead of the real ones (for screenshots).
         public static bool MediaDemo;
         /// --music: open the music view (as the shortcut does) shortly after launch.
-        public static bool ForceMusic;
+        public static bool ForceMusic, ForceTimer;
         /// A mode forced from the command line for this run; null uses the saved one.
         public static NotchMode? StartMode;
 
@@ -77,6 +77,7 @@ namespace WinNotch
             ForceDetail = Array.IndexOf(args, "--detail") >= 0;
             MediaDemo = Array.IndexOf(args, "--media-demo") >= 0;
             ForceMusic = Array.IndexOf(args, "--music") >= 0;
+            ForceTimer = Array.IndexOf(args, "--timer") >= 0;
             int test = Array.IndexOf(args, "--activity-test");
             if (test >= 0) ActivityTest = test + 1 < args.Length && !args[test + 1].StartsWith("--") ? args[test + 1] : "message";
             int settings = Array.IndexOf(args, "--settings");
@@ -132,7 +133,7 @@ namespace WinNotch
 
     /// Items drawn together under one label, in reading order left to right. The clock sits
     /// between them, at the split that balances the two sides.
-    enum Group { Cpu, Ram, Gpu, Fps, Network, Date, Battery, Media, Disk }
+    enum Group { Cpu, Ram, Gpu, Fps, Network, Date, Battery, Media, Disk, Timer }
 
     /// key=value lines in %APPDATA%\WinNotch\settings.ini. Only what the user picked is stored.
     static class Settings
@@ -266,7 +267,7 @@ namespace WinNotch
         // Text: GDI ClearType needs an opaque background, so content is drawn onto an opaque
         // black buffer (text with GDI, bars with GDI+), then copied into the notch with full
         // alpha. The notch is solid black there anyway, so the result is identical, only sharp.
-        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont;
+        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge;
         float fontScale;
         IntPtr dibBits;
         IntPtr contentDc, contentDib, contentOld, contentBits;
@@ -299,6 +300,8 @@ namespace WinNotch
             LoadChartRange();
             LoadLyrics();
             LoadShelf();
+            LoadTimer();
+            PhoneRelay.Start();
             TwoRows = Settings.Get("twoRows") == bool.TrueString;
             foreach (string name in (Settings.Get("lowerRow") ?? "").Split(','))
             {
@@ -360,7 +363,7 @@ namespace WinNotch
             bool settledForSnapshot = !animating
                 || ((activityMix >= 1 || islandMix >= 1) && Math.Abs(p - target) < 0.001 && Math.Abs(notchW - notchWTarget) < 0.1f);
             if (Program.SnapshotPath != null && settledForSnapshot
-                && Now > (Program.ForceDetail ? 9 : Program.ForceMusic ? 5 : Program.ActivityTest != null ? 4.5 : 3.5))
+                && Now > (Program.ForceDetail ? 9 : Program.ForceMusic || Program.ForceTimer ? 5 : Program.ActivityTest != null ? 4.5 : 3.5))
                 SaveSnapshot(Program.SnapshotPath);
             if (p > 0.5 && !animating) Render();
         }
@@ -440,6 +443,8 @@ namespace WinNotch
                 if (hook != IntPtr.Zero) Native.UnhookWinEvent(hook);
             frames.Stop(); // ETW sessions outlive their process unless stopped
             UnregisterShortcuts();
+            CloseTerminal();
+            PhoneRelay.Stop();
             StopLive();
             mediaTimer.Stop();
             spectrum.Stop();
@@ -527,6 +532,7 @@ namespace WinNotch
                 fontBody = MakeFont(13.5f, 400);
                 fontSmall = MakeFont(10.5f, 400);
                 pinFont = MakeIconFont(11.5f);
+                fontBadge = MakeFont(7.5f, 700);
             }
 
         }
@@ -683,10 +689,10 @@ namespace WinNotch
 
         void DeleteFonts()
         {
-            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont })
+            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge })
                 if (font != IntPtr.Zero) Native.DeleteObject(font);
             measured.Clear(); // keyed by font handle, which may be reused
-            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = fontTitle = fontBody = fontSmall = pinFont = IntPtr.Zero;
+            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = fontTitle = fontBody = fontSmall = pinFont = fontBadge = IntPtr.Zero;
         }
 
         IntPtr CreateDib(out IntPtr bits)
@@ -754,7 +760,7 @@ namespace WinNotch
 
         bool WantNotch()
         {
-            if (AlwaysOpen || musicPinned || shelfPinned || fileDragOver || ActivityVisible) return true;
+            if (AlwaysOpen || musicPinned || shelfPinned || timerPinned || fileDragOver || ActivityVisible) return true;
             if (mode == NotchMode.AlwaysBump) return hovering;
             return !covered || hovering;
         }
@@ -864,6 +870,12 @@ namespace WinNotch
             else if (mode == NotchMode.AlwaysDetail && dTarget < 0.5 && dp < 0.02 && detailPage == DetailPage.Charts && !pendingPage.HasValue) SetDetail(true);
             else if (mode == NotchMode.AlwaysMusic && dTarget < 0.5 && dp < 0.02 && !pendingPage.HasValue && !fileDragOver) OpenMusic(true);
             else if (dTarget > 0.5 && !KeepDetail && (!hovering || target < 0.5)) SetDetail(false);
+            if (Program.ForceTimer && now > 1.5 && !musicTestShown)
+            {
+                musicTestShown = true;
+                OpenTimer(true);
+                StartTimer();
+            }
             if (Program.ForceMusic && now > 1.5 && !musicTestShown)
             {
                 musicTestShown = true;
@@ -1429,11 +1441,11 @@ namespace WinNotch
         // Layout, in DIPs: padding at each end, gap between groups, room around the clock,
         // gap between values inside a group.
         const float WingPad = 16f, ItemGap = 21f, ClockGap = 28f, ValueGap = 9f;
-        /// Room at each end for the pin (right) and the shelf's tray (left; wider with its count).
-        float PinSlot { get { return shelf.Count > 0 ? 27f : 16f; } }
+        /// Room at each end for the pin (right) and the shelf's tray (left).
+        float PinSlot { get { return 18f; } }
 
         static readonly Group[] GroupOrder =
-            { Group.Cpu, Group.Ram, Group.Gpu, Group.Disk, Group.Fps, Group.Media, Group.Network, Group.Date, Group.Battery };
+            { Group.Timer, Group.Cpu, Group.Ram, Group.Gpu, Group.Disk, Group.Fps, Group.Media, Group.Network, Group.Date, Group.Battery };
 
         static Item ItemsOf(Group group)
         {
@@ -1445,6 +1457,7 @@ namespace WinNotch
                 case Group.Fps: return Item.Fps | Item.FpsLow;
                 case Group.Network: return Item.Network;
                 case Group.Disk: return Item.Disk;
+                case Group.Timer: return Item.None; // not a choice: shown while a timer runs
                 case Group.Date: return Item.Date;
                 case Group.Media: return Item.Media;
                 default: return Item.Battery;
@@ -1455,6 +1468,7 @@ namespace WinNotch
 
         bool Shows(Group group)
         {
+            if (group == Group.Timer) return timerActive;
             return Shows(ItemsOf(group)) && (group != Group.Battery || battery >= 0);
         }
 
@@ -1711,6 +1725,7 @@ namespace WinNotch
                 float fullW = detailWTarget * s, fullX0 = (canvasW - fullW) / 2f;
                 float fullH = (NotchH + DetailHeight) * s, fullRt = NotchTop * s;
                 if (detailPage == DetailPage.Shelf) DrawShelf(fullX0, fullW, fullH, fullRt, cards);
+                else if (detailPage == DetailPage.Timer) DrawTimer(fullX0, fullW, fullH, fullRt, cards);
                 else if (detailPage == DetailPage.Music) DrawMusicView(fullX0, fullW, fullH, fullRt, cards);
                 else DrawDetail(fullX0, fullW, fullH, fullRt, cards);
             }
@@ -1956,6 +1971,7 @@ namespace WinNotch
                 else if (Enum.TryParse(name, out g) && !result.Contains((int)g)) result.Add((int)g);
             }
             if (!result.Contains(ClockSlot)) result.Insert(result.Count / 2, ClockSlot);
+            if (!result.Contains((int)Group.Timer)) result.Insert(0, (int)Group.Timer);
             foreach (var g in GroupOrder) if (!result.Contains((int)g)) result.Add((int)g);
             return result;
         }
@@ -1981,6 +1997,9 @@ namespace WinNotch
                     x = Head("RAM", x, bottom, alpha, draw);
                     x = Meter(x, bottom, mem, alpha, draw);
                     return Slot(Percent(mem), "88%", x, bottom, alpha, draw);
+
+                case Group.Timer:
+                    return DrawTimerGroup(x, bottom, alpha, draw);
 
                 case Group.Disk:
                     x = Head("DISK", x, bottom, alpha, draw);
@@ -2324,6 +2343,7 @@ namespace WinNotch
             displayMenu = new ToolStripMenuItem("Display");
             menu.Items.Add(displayMenu);
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("Timer\u2026", null, delegate { BeginInvoke((Action)(() => OpenTimer(true))); }));
             var autostartItem = new ToolStripMenuItem("Launch at login", null, delegate { SetAutostart(!Autostart.IsOn); });
             menu.Opening += delegate { autostartItem.Checked = Autostart.IsOn; };
             menu.Items.Add(autostartItem);
@@ -2593,6 +2613,7 @@ namespace WinNotch
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hwnd, string app, string idList);
         [DllImport("user32.dll")] public static extern short GetKeyState(int key);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hwnd, int index, int value);

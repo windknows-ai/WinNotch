@@ -1,0 +1,323 @@
+// The quick terminal: a shortcut (Ctrl+Alt+T by default) drops a small dark terminal under
+// the notch; the same shortcut, Esc, or clicking elsewhere hides it again. It talks to one
+// PowerShell session that lasts while WinNotch runs, so the folder you cd into and the
+// variables you set are still there next time. Commands run without a console of their own:
+// ordinary commands and scripts work, full-screen programs (an editor, ssh asking for a
+// password) don't. Ctrl+C stops what's running (by starting a fresh session in the same
+// folder), Ctrl+L clears, Up and Down go through the history.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
+
+namespace WinNotch
+{
+    sealed partial class NotchWindow
+    {
+        QuickTerminal terminal;
+
+        void ToggleTerminal()
+        {
+            if (terminal == null || terminal.IsDisposed) terminal = new QuickTerminal();
+            if (terminal.Visible && terminal.ContainsFocus) { terminal.HideTerminal(); return; }
+            float s = displayScale;
+            int w = (int)Math.Round(Math.Min(780 * s, screen.Width - 40 * s)), h = (int)Math.Round(340 * s);
+            // Under the notch, as if it came out of it.
+            var bounds = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y + (int)Math.Round((NotchH + 10) * s), w, h);
+            terminal.ShowTerminal(bounds, s);
+        }
+
+        void CloseTerminal()
+        {
+            if (terminal != null && !terminal.IsDisposed) terminal.Shutdown();
+        }
+    }
+
+    sealed class QuickTerminal : Form
+    {
+        static readonly Color Back = Color.FromArgb(14, 14, 16), Ink = Color.FromArgb(214, 214, 214),
+            Dim = Color.FromArgb(120, 124, 132), Error = Color.FromArgb(255, 128, 116), PromptColor = Color.FromArgb(110, 170, 255);
+        // Printed after each command, with the folder it left the session in: "done".
+        const string Marker = "\u0001WinNotch-done\u0001";
+
+        readonly RichTextBox output;
+        readonly Label prompt;
+        readonly TextBox input;
+        readonly Panel inputBar;
+        readonly Timer fade = new Timer { Interval = 15 };
+        readonly List<string> history = new List<string>();
+        int historyIndex;
+        Process shell;
+        string folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        bool busy;
+        float dpi = 1;
+
+        public QuickTerminal()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            TopMost = true;
+            BackColor = Back;
+            KeyPreview = true;
+            Text = "WinNotch terminal";
+
+            output = new RichTextBox
+            {
+                Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = Back,
+                ForeColor = Ink, DetectUrls = false, ScrollBars = RichTextBoxScrollBars.Vertical, WordWrap = true,
+                TabStop = false,
+            };
+            inputBar = new Panel { Dock = DockStyle.Bottom, BackColor = Back };
+            prompt = new Label { AutoSize = true, ForeColor = PromptColor, BackColor = Back };
+            input = new TextBox { BorderStyle = BorderStyle.None, BackColor = Back, ForeColor = Color.White };
+            inputBar.Controls.Add(input);
+            inputBar.Controls.Add(prompt);
+            Controls.Add(output);
+            Controls.Add(inputBar);
+
+            input.KeyDown += OnInputKey;
+            output.MouseUp += delegate { if (output.SelectionLength == 0) input.Focus(); };
+            Deactivate += delegate
+            {
+                if (Program.Debug)
+                {
+                    uint pid;
+                    Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out pid);
+                    string name = "?";
+                    try { name = Process.GetProcessById((int)pid).ProcessName; } catch { }
+                    Program.Log("terminal: lost focus to " + name);
+                }
+                HideTerminal();
+            };
+            fade.Tick += delegate
+            {
+                Opacity = Math.Min(1, Opacity + 0.2);
+                if (Opacity >= 1) fade.Stop();
+            };
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var p = base.CreateParams;
+                p.ExStyle |= 0x80; // WS_EX_TOOLWINDOW: not in Alt+Tab
+                p.ClassStyle |= 0x20000; // CS_DROPSHADOW
+                return p;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            int round = 2, dark = 1, border = 0x00302E2C; // DWMWCP_ROUND; a dark grey edge (COLORREF)
+            Native.DwmSetWindowAttribute(Handle, 33, ref round, 4);
+            Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
+            Native.DwmSetWindowAttribute(Handle, 34, ref border, 4);
+            // A dark scrollbar, like Explorer's in dark mode.
+            Native.SetWindowTheme(output.Handle, "DarkMode_Explorer", null);
+        }
+
+        internal void ShowTerminal(Rectangle bounds, float scale)
+        {
+            if (scale != dpi || output.Font == null || output.Font.Size != 13 * scale)
+            {
+                dpi = scale;
+                var font = MonoFont(13 * scale);
+                output.Font = input.Font = prompt.Font = font;
+                Padding = new Padding((int)Math.Round(14 * scale), (int)Math.Round(12 * scale), (int)Math.Round(10 * scale), (int)Math.Round(10 * scale));
+                inputBar.Height = (int)Math.Round(26 * scale);
+            }
+            Bounds = bounds;
+            LayoutInput();
+            Opacity = 0;
+            if (!Visible) Show();
+            Activate();
+            input.Focus();
+            fade.Start();
+            if (shell == null || shell.HasExited) StartShell();
+        }
+
+        internal void HideTerminal()
+        {
+            fade.Stop();
+            Hide();
+        }
+
+        internal void Shutdown()
+        {
+            StopShell();
+            Close();
+        }
+
+        static Font MonoFont(float pixels)
+        {
+            foreach (var name in new[] { "Cascadia Mono", "Consolas" })
+            {
+                var font = new Font(name, pixels, GraphicsUnit.Pixel);
+                if (font.Name == name) return font;
+                font.Dispose();
+            }
+            return new Font(FontFamily.GenericMonospace, pixels, GraphicsUnit.Pixel);
+        }
+
+        void LayoutInput()
+        {
+            prompt.Text = PromptText();
+            prompt.Location = new Point(0, (int)Math.Round(4 * dpi));
+            input.Location = new Point(prompt.PreferredWidth, (int)Math.Round(4 * dpi));
+            input.Width = Math.Max(40, inputBar.ClientSize.Width - prompt.PreferredWidth);
+        }
+
+        /// "PS ~\Documents>": the folder, with the home folder shortened, its start cut if long.
+        string PromptText()
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string shown = folder.StartsWith(home, StringComparison.OrdinalIgnoreCase) ? "~" + folder.Substring(home.Length) : folder;
+            if (shown.Length > 40) shown = "…" + shown.Substring(shown.Length - 39);
+            return (busy ? "… " : "PS ") + shown + "> ";
+        }
+
+        // MARK: The session
+
+        void StartShell()
+        {
+            StopShell();
+            // The console's code page both ways, so native programs' output (ipconfig in Chinese)
+            // comes through as it would in a console window.
+            var encoding = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+            var info = new ProcessStartInfo("powershell.exe", "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -")
+            {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Directory.Exists(folder) ? folder : Environment.CurrentDirectory,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = encoding, StandardErrorEncoding = encoding,
+            };
+            try
+            {
+                shell = Process.Start(info);
+                shell.OutputDataReceived += (s, e) => { if (e.Data != null) Post(() => OnOutput(e.Data, false)); };
+                shell.ErrorDataReceived += (s, e) => { if (e.Data != null) Post(() => OnOutput(e.Data, true)); };
+                shell.BeginOutputReadLine();
+                shell.BeginErrorReadLine();
+                // Wide output (Get-Process tables) shouldn't be cut at 80 columns.
+                shell.StandardInput.WriteLine("$PSDefaultParameterValues['Out-Default:Width'] = 160; $ProgressPreference = 'SilentlyContinue'");
+                busy = false;
+                Program.Log("terminal: session started");
+            }
+            catch (Exception e)
+            {
+                Append("Couldn't start PowerShell: " + e.Message + "\n", Error);
+                shell = null;
+            }
+        }
+
+        void StopShell()
+        {
+            if (shell == null) return;
+            try { if (!shell.HasExited) shell.Kill(); } catch { }
+            shell.Dispose();
+            shell = null;
+        }
+
+        void Post(Action action)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(action); } catch (InvalidOperationException) { }
+        }
+
+        void OnOutput(string line, bool error)
+        {
+            int marker = line.IndexOf(Marker, StringComparison.Ordinal);
+            if (marker >= 0)
+            {
+                if (marker > 0) Append(line.Substring(0, marker) + "\n", Ink);
+                folder = line.Substring(marker + Marker.Length).Trim();
+                busy = false;
+                LayoutInput();
+                return;
+            }
+            Append(line + "\n", error ? Error : Ink);
+        }
+
+        void Run(string command)
+        {
+            Append(PromptText() + command + "\n", Dim);
+            if (command.Length > 0 && (history.Count == 0 || history[history.Count - 1] != command)) history.Add(command);
+            historyIndex = history.Count;
+            string trimmed = command.Trim();
+            if (trimmed == "cls" || trimmed == "clear") { output.Clear(); return; }
+            if (trimmed == "exit") { StartShell(); HideTerminal(); return; }
+            if (trimmed.Length == 0) return;
+            if (shell == null || shell.HasExited) StartShell();
+            if (shell == null) return;
+            busy = true;
+            LayoutInput();
+            // One line per command; then the marker, with the folder it ended in.
+            shell.StandardInput.WriteLine(command);
+            shell.StandardInput.WriteLine("Write-Output (\"" + Marker + "\" + (Get-Location).ProviderPath)");
+        }
+
+        void Append(string text, Color color)
+        {
+            output.SelectionStart = output.TextLength;
+            output.SelectionLength = 0;
+            output.SelectionColor = color;
+            output.AppendText(text);
+            // Keep it to a reasonable length.
+            if (output.TextLength > 200000)
+            {
+                output.Select(0, output.TextLength - 150000);
+                output.ReadOnly = false;
+                output.SelectedText = "";
+                output.ReadOnly = true;
+            }
+            output.SelectionStart = output.TextLength;
+            output.ScrollToCaret();
+        }
+
+        void OnInputKey(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                string command = input.Text;
+                input.Clear();
+                Run(command);
+            }
+            else if (e.KeyCode == Keys.Escape) HideTerminal();
+            else if (e.KeyCode == Keys.Up && history.Count > 0)
+            {
+                historyIndex = Math.Max(0, historyIndex - 1);
+                input.Text = history[historyIndex];
+                input.SelectionStart = input.TextLength;
+            }
+            else if (e.KeyCode == Keys.Down && history.Count > 0)
+            {
+                historyIndex = Math.Min(history.Count, historyIndex + 1);
+                input.Text = historyIndex < history.Count ? history[historyIndex] : "";
+                input.SelectionStart = input.TextLength;
+            }
+            else if (e.Control && e.KeyCode == Keys.L) output.Clear();
+            else if (e.Control && e.KeyCode == Keys.C && input.SelectionLength == 0 && busy)
+            {
+                // Stops what's running: a new session, in the same folder.
+                Append("^C\n", Dim);
+                StartShell();
+                LayoutInput();
+            }
+            else return;
+            e.Handled = e.SuppressKeyPress = true;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            StopShell();
+            base.OnFormClosed(e);
+        }
+    }
+}

@@ -36,6 +36,16 @@ Rest the pointer on it for a moment and it drops open into live charts:
   later; drag one out again to drop it anywhere, or click it to open it. A small tray at the
   notch's left edge shows how many it holds. The shelf keeps references, not copies, and
   survives a restart.
+- **Timer and Pomodoro:** a countdown (5, 10, 15, 30 or 60 minutes) or Pomodoro rounds (25
+  minutes of focus, 5 of break, a long break every fourth). While it runs, its ring and time sit
+  at the left of the notch; when it's up, a chime plays and the notch pops up to say so.
+- **Quick terminal:** Ctrl+Alt+T drops a small dark PowerShell terminal under the notch; the
+  same keys, Esc or clicking elsewhere hide it. One session lasts while WinNotch runs, so the
+  folder you're in and your variables are still there next time. Ordinary commands and scripts
+  work; full-screen programs (editors, password prompts) don't.
+- **Notifications to your phone** (optional): the pop-ups Windows shows at the bottom right are
+  passed on through ntfy (Android, iPhone), Bark (iPhone) or a webhook of your own; by default
+  only while you're away (locked, or no input for 5 minutes).
 - **Arrange by dragging:** long-press a group in the open notch and drag it where you want it
   (the clock stays in the middle); long-press a chart card to reorder the cards.
 - **Bars or rings** for usage meters.
@@ -47,9 +57,10 @@ Rest the pointer on it for a moment and it drops open into live charts:
   always open with music.
   In the always-open modes clicks pass through the notch to what's behind it (hold Ctrl to use
   it), and popups come out in a small island below the notch instead of replacing it.
-- **Two global shortcuts:** Ctrl+Alt+N cycles the modes; Ctrl+Alt+M shows only the music view.
-  If another app already has one of them (and you haven't picked your own), the next free
-  combination is used instead (Ctrl+Alt+Shift+M, then Ctrl+Alt+K) and shown in Settings.
+- **Three global shortcuts:** Ctrl+Alt+N cycles the modes; Ctrl+Alt+M shows only the music
+  view; Ctrl+Alt+T opens the quick terminal. If another app already has one of them (and you
+  haven't picked your own), the next free combination is used instead (for music
+  Ctrl+Alt+Shift+M, then Ctrl+Alt+K) and shown in Settings.
 - **Launch at login**, a **settings window**, an **opacity** setting, a tray icon, and support
   for **any display** you pick.
 - **Light:** under 1% of one CPU core and about 75 MB while idle; animations run at your
@@ -111,9 +122,11 @@ rights needed).
 | Drag files onto the notch or the bump | It opens on the shelf; drop them to keep them there |
 | On the shelf | Drag a file out to drop it anywhere (the target copies or moves it); click it to open it; its × (on hover) or Clear takes files off the shelf, never off the disk |
 | Click the tray at the notch's left edge | Open the shelf (it stays until you click the tray again) |
+| Right-click → Timer… | Open the timer: pick a countdown or Pomodoro, then Start; while it runs, click its ring in the notch to open it again |
 | Click the pin at the notch's right edge | Hold the notch open as it is now (open, with charts, or with music: the matching always-open mode); click again to go back to your default. It takes clicks even while the rest passes them through |
 | Ctrl+Alt+N | Next mode: your default → Always open → with charts → with music → your default |
 | Ctrl+Alt+M | Show only the music view (or grow the Now Playing card, with the charts open); press again to close it |
+| Ctrl+Alt+T | Open the quick terminal; press again or Esc to hide it. Up/Down for history, Ctrl+L clears, Ctrl+C stops what's running |
 | Hold Ctrl (always-open modes) | Use the notch; otherwise clicks pass through it |
 
 **Modes** (right-click menu or Settings → General):
@@ -170,6 +183,11 @@ Notes:
   in traditional characters.
 - The visualizer style is under Settings → Music or right-click → Show → Visualizer (or Off).
   It reads the sound only while it's on screen and something plays.
+- Notifications to your phone (Settings → Phone): install the ntfy app and subscribe to a
+  topic, or the Bark app and copy its device key, then enter it in Settings and press **Send a
+  test**. Windows has to allow reading notifications ("Let apps access your notifications" in
+  Settings → Privacy & security → Notifications). The same notification within a minute is sent
+  once, and at most 20 a minute.
 - GPU voltage isn't shown: NVML doesn't provide it. Laptop GPUs usually don't report a fan.
 - Enable **Watch the GPU in the background** in Settings → Activities to fill the GPU chart
   while the notch is closed. This can keep a laptop's GPU awake.
@@ -181,6 +199,13 @@ WinNotch collects nothing. Everything it reads stays on your PC, and it writes o
 turn them on: then, for each new song, its title, artist, album and length are sent to
 lrclib.net, and what comes back is kept in `%APPDATA%\WinNotch\lyrics`. The visualizer
 analyzes the sound in memory as it plays; nothing is recorded or saved.
+
+Notifications to your phone are off until you pick a service in Settings → Phone. Then each
+new Windows notification (by default only while you're away) sends its app's name, title and,
+unless you untick it, its text to that service: ntfy.sh, api.day.app (Bark), or the server or
+webhook you enter. On ntfy.sh anyone who knows a topic's name can read it, so pick a long,
+random one, or run your own server with an access token. The token is stored encrypted for your
+Windows account (DPAPI).
 
 ## Project layout
 
@@ -199,6 +224,9 @@ analyzes the sound in memory as it plays; nothing is recorded or saved.
 | `Lyrics.cs` | Synced lyrics: LRCLIB lookup, cache, LRC parsing, scrolling display |
 | `Visualizer.cs` | The visualizer: WASAPI loopback capture, FFT, and its styles |
 | `Shelf.cs` | The file shelf: dropping in, tiles with shell icons, dragging out, opening |
+| `Timer.cs` | The timer and Pomodoro: its page, the ring in the header, the chime |
+| `Terminal.cs` | The quick terminal: its window and the PowerShell session behind it |
+| `PhoneRelay.cs` | Notifications to your phone: reading Windows' notifications, ntfy, Bark, webhook |
 | `Modes.cs` | The modes and their shortcut, click-through, opacity, the tray icon |
 | `Sensors.cs` | CPU, GPU and disk sensors (NVML, GPU Engine and PhysicalDisk counters), and the ETW frame counter |
 | `Startup.cs` | Launch at login and the global shortcuts |
@@ -211,12 +239,13 @@ analyzes the sound in memory as it plays; nothing is recorded or saved.
 | Option | Does |
 | --- | --- |
 | `--bump`, `--auto`, `--notch`, `--charts` | Use that mode for this run, without saving it |
-| `--settings [general\|content\|activities]` | Open the settings window at launch |
+| `--settings [general\|content\|activities\|music\|phone]` | Open the settings window at launch |
 | `--autostart on\|off` | Turn launch at login on or off, then exit |
 | `--detail` | Open the detail view after a few seconds and keep it open |
 | `--music` | Open the music view shortly after launch (as Ctrl+Alt+M does) |
+| `--timer` | Open the timer shortly after launch and start it |
 | `--media-demo` | Use made-up players instead of the real ones (for screenshots) |
-| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `hot`, `battery`, `song`. With `--debug`, every frame's shape is logged |
+| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `hot`, `battery`, `song`, `timer`. With `--debug`, every frame's shape is logged |
 | `--snapshot file.png` | Save just the notch (transparent background) once it settles, then exit |
 | `--demo` | Flip between bump and notch a few times |
 | `--debug` | Write `WinNotch.log` next to the exe |

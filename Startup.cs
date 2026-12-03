@@ -57,6 +57,7 @@ namespace WinNotch
     {
         public const Keys Default = Keys.Control | Keys.Alt | Keys.N;
         public const Keys MusicDefault = Keys.Control | Keys.Alt | Keys.M;
+        public const Keys TerminalDefault = Keys.Control | Keys.Alt | Keys.T;
 
         public static string Format(Keys keys)
         {
@@ -101,11 +102,13 @@ namespace WinNotch
 
     sealed partial class NotchWindow
     {
-        // Two global shortcuts: 0 cycles the display modes, 1 shows only the music view.
-        static readonly string[] ShortcutSettings = { "shortcut", "musicShortcut" };
-        static readonly Keys[] ShortcutDefaults = { Shortcut.Default, Shortcut.MusicDefault };
-        readonly Keys[] shortcuts = { Shortcut.Default, Shortcut.MusicDefault };
-        readonly bool[] shortcutRegistered = new bool[2];
+        // Three global shortcuts: 0 cycles the display modes, 1 shows only the music view, 2 opens
+        // the quick terminal.
+        static readonly string[] ShortcutSettings = { "shortcut", "musicShortcut", "terminalShortcut" };
+        static readonly Keys[] ShortcutDefaults = { Shortcut.Default, Shortcut.MusicDefault, Shortcut.TerminalDefault };
+        readonly Keys[] shortcuts = { Shortcut.Default, Shortcut.MusicDefault, Shortcut.TerminalDefault };
+        readonly bool[] shortcutRegistered = new bool[3];
+        internal const int ShortcutCount = 3;
 
         internal Keys GetShortcut(int which) { return shortcuts[which]; }
         internal bool ShortcutWorks(int which) { return shortcutRegistered[which] || shortcuts[which] == Keys.None; }
@@ -123,7 +126,15 @@ namespace WinNotch
         {
             new[] { Keys.Control | Keys.Alt | Keys.Shift | Keys.N },
             new[] { Keys.Control | Keys.Alt | Keys.Shift | Keys.M, Keys.Control | Keys.Alt | Keys.K },
+            new[] { Keys.Control | Keys.Alt | Keys.Shift | Keys.T, Keys.Control | Keys.Alt | Keys.Y },
         };
+
+        /// Whether another of the shortcuts already has these keys.
+        bool ShortcutUsedElsewhere(int which, Keys keys)
+        {
+            for (int i = 0; i < shortcuts.Length; i++) if (i != which && shortcuts[i] == keys) return true;
+            return false;
+        }
 
         void RegisterShortcuts()
         {
@@ -133,7 +144,7 @@ namespace WinNotch
                 if (shortcutRegistered[i] || Settings.Get(ShortcutSettings[i]) != null) continue;
                 foreach (var keys in ShortcutFallbacks[i])
                 {
-                    if (keys == shortcuts[1 - i]) continue;
+                    if (ShortcutUsedElsewhere(i, keys)) continue;
                     var taken = shortcuts[i];
                     shortcuts[i] = keys;
                     RegisterShortcut(i, false);
@@ -179,10 +190,10 @@ namespace WinNotch
         /// Returns whether the new shortcut could be registered.
         internal bool SetShortcut(int which, Keys keys)
         {
-            // The same keys can't do both: the other one is turned off.
-            int other = 1 - which;
-            if (keys != Keys.None && shortcuts[other] == keys)
+            // The same keys can't do two things: the other one is turned off.
+            for (int other = 0; other < shortcuts.Length; other++)
             {
+                if (other == which || keys == Keys.None || shortcuts[other] != keys) continue;
                 shortcuts[other] = Keys.None;
                 Settings.Set(ShortcutSettings[other], Shortcut.Format(Keys.None));
                 UnregisterShortcut(other);
@@ -220,6 +231,7 @@ namespace WinNotch
                 int id = m.WParam.ToInt32();
                 if (id == 1) CycleMode();
                 else if (id == 2) ToggleMusic();
+                else if (id == 3) ToggleTerminal();
                 return;
             }
             base.WndProc(ref m);

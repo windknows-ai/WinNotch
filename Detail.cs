@@ -242,6 +242,7 @@ namespace WinNotch
         {
             if (detailPage == DetailPage.Music) return Math.Min(Math.Max(headerWTarget, MusicWidth), maxNotchW);
             if (detailPage == DetailPage.Shelf) return Math.Min(Math.Max(headerWTarget, ShelfW), maxNotchW);
+            if (detailPage == DetailPage.Timer) return Math.Min(Math.Max(headerWTarget, TimerW), maxNotchW);
             var cards = CardGroups();
             if (cards.Count == 0) return headerWTarget;
             float needed = (cards.Count - 1) * CardGap + 2 * (NotchTop + CardInset);
@@ -360,13 +361,26 @@ namespace WinNotch
             }
         }
 
+        /// A card's surface: lit from above, a shade lighter at the top than the bottom, with a
+        /// hairline edge that catches the light along the top and fades down the sides.
+        void FillCard(RectangleF r, float radius, float alpha)
+        {
+            if (r.Width < 2 || r.Height < 2) return;
+            var span = new RectangleF(r.X, r.Y - 1, r.Width, r.Height + 2);
+            using (var path = RoundRect(r, radius))
+            using (var fill = new LinearGradientBrush(span, Gray(27, alpha), Gray(17, alpha), 90f))
+                cg.FillPath(fill, path);
+            using (var light = new LinearGradientBrush(span, Gray(62, alpha), Gray(22, alpha), 90f))
+            using (var pen = new Pen(light, 1f))
+            using (var edge = RoundRect(RectangleF.Inflate(r, -0.5f, -0.5f), Math.Max(0, radius - 0.5f)))
+                cg.DrawPath(pen, edge);
+        }
+
         void DrawCard(Group group, RectangleF r, float alpha)
         {
             float s = scale, pad = CardPad * s;
             // Corners concentric with the notch's own bottom corners.
-            using (var brush = new SolidBrush(Gray(21, alpha)))
-            using (var path = RoundRect(r, (DetailBottom - CardInset) * s))
-                cg.FillPath(brush, path);
+            FillCard(r, (DetailBottom - CardInset) * s, alpha);
             if (group == Group.Media)
             {
                 DrawMediaCard(r, alpha);

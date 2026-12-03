@@ -590,7 +590,6 @@ namespace WinNotch
             int rows = Math.Max(2, (int)((r.Height + gap) / (dot + gap)));
             float x0 = r.X + (r.Width - (cols * dot + (cols - 1) * gap)) / 2;
             float y0 = r.Bottom - dot;
-            using (var off = new SolidBrush(Gray(21, alpha)))
             using (var on = new SolidBrush(Color.Black))
                 for (int c = 0; c < cols; c++)
                 {
@@ -601,13 +600,10 @@ namespace WinNotch
                     for (int row = 0; row < rows; row++)
                     {
                         float y = y0 - row * (dot + gap);
-                        Brush brush = off;
-                        if (row < lit || (row == capRow && capRow >= lit))
-                        {
-                            on.Color = Dim(Mix(color, light, row / (float)(rows - 1)), alpha * (row < lit ? 1 : 0.7f));
-                            brush = on;
-                        }
-                        cg.FillEllipse(brush, x, y, dot, dot);
+                        // Only lit dots (and the falling cap): unlit ones made a busy grey field.
+                        if (row >= lit && !(row == capRow && capRow >= lit)) continue;
+                        on.Color = Dim(Mix(color, light, row / (float)(rows - 1)), alpha * (row < lit ? 1 : 0.7f));
+                        cg.FillEllipse(on, x, y, dot, dot);
                     }
                 }
         }

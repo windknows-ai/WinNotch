@@ -31,8 +31,8 @@ namespace WinNotch
         CheckBox autostartBox, twoRowsBox;
         TrackBar opacityBar;
         Label opacityValue;
-        readonly TextBox[] shortcutBoxes = new TextBox[2];
-        readonly Label[] shortcutNotes = new Label[2];
+        readonly TextBox[] shortcutBoxes = new TextBox[NotchWindow.ShortcutCount];
+        readonly Label[] shortcutNotes = new Label[NotchWindow.ShortcutCount];
         Label modeStatus;
         RadioButton barRadio, ringRadio;
         Button resetButton;
@@ -52,7 +52,7 @@ namespace WinNotch
             BackColor = Back;
             ForeColor = Color.White;
             Font = new Font("Segoe UI", 9.75f);
-            ClientSize = new Size(S(640), S(590));
+            ClientSize = new Size(S(640), S(668));
             KeyPreview = true;
 
             var sidebar = new Panel { Dock = DockStyle.Left, Width = S(160), BackColor = Side };
@@ -61,11 +61,13 @@ namespace WinNotch
             AddTab(sidebar, "content", "Content", 1);
             AddTab(sidebar, "activities", "Activities", 2);
             AddTab(sidebar, "music", "Music", 3);
+            AddTab(sidebar, "phone", "Phone", 4);
 
             BuildGeneral(AddPage("general"));
             BuildContent(AddPage("content"));
             BuildActivities(AddPage("activities"));
             BuildMusic(AddPage("music"));
+            BuildPhone(AddPage("phone"));
             ShowPage("general");
             Reload();
         }
@@ -164,6 +166,8 @@ namespace WinNotch
 
             ShortcutRow(page, "Modes key", 0, ref y);
             ShortcutRow(page, "Music key", 1, ref y);
+            ShortcutRow(page, "Terminal key", 2, ref y);
+            y += S(4);
 
             autostartBox = Check(page, "Launch WinNotch when you sign in", S(120), y);
             autostartBox.CheckedChanged += delegate
@@ -239,7 +243,7 @@ namespace WinNotch
             y += S(32);
             shortcutNotes[which] = Label(page, "", S(120), y);
             shortcutNotes[which].ForeColor = Muted;
-            y += S(46); // room for the note to wrap onto a second line
+            y += S(54); // room for the note to wrap onto a second line
         }
 
         void OnShortcutKey(int which, KeyEventArgs e)
@@ -271,8 +275,13 @@ namespace WinNotch
 
         void ShowShortcuts()
         {
-            string[] purpose = { "Cycles the modes: your default, Always open, with charts, with music.", "Shows only the music view, until pressed again." };
-            for (int which = 0; which < 2; which++)
+            string[] purpose =
+            {
+                "Cycles the modes: your default, Always open, with charts, with music.",
+                "Shows only the music view, until pressed again.",
+                "Opens the quick terminal under the notch; press again or Esc to hide it.",
+            };
+            for (int which = 0; which < NotchWindow.ShortcutCount; which++)
             {
                 if (recording && recordingWhich == which) continue;
                 var keys = notch.GetShortcut(which);
@@ -387,6 +396,143 @@ namespace WinNotch
             y += lyricsNote.Height + S(12);
             lyricsHeaderBox = Check(page, "Show the current line in place of the title in the notch", S(44), y);
             lyricsHeaderBox.CheckedChanged += delegate { if (!loading) notch.SetLyricsInHeader(lyricsHeaderBox.Checked); };
+        }
+
+// MARK: Phone
+
+        ComboBox phoneServiceBox;
+        TextBox phoneServerBox, phoneTargetBox, phoneTokenBox, phoneSkipBox;
+        Label phoneServerLabel, phoneTargetLabel, phoneTokenLabel, phoneServiceNote, phoneStatus;
+        CheckBox phoneAwayBox, phoneDetailsBox;
+        Button phoneTestButton;
+
+        void BuildPhone(Panel page)
+        {
+            int y = Heading(page, "Phone", S(22));
+            var intro = Label(page, "Passes the notifications Windows shows at the bottom right on to your phone. Nothing is sent until you pick a service.", S(24), y);
+            intro.ForeColor = Muted;
+            y += intro.Height + S(16);
+
+            phoneServiceBox = Combo(page, "Service", ref y);
+            phoneServiceBox.Items.AddRange(new object[] { "Off", "ntfy  (Android, iPhone)", "Bark  (iPhone)", "Webhook" });
+            phoneServiceBox.SelectedIndexChanged += delegate
+            {
+                if (loading) return;
+                Settings.Set("phoneService", ((PhoneService)phoneServiceBox.SelectedIndex).ToString().ToLowerInvariant());
+                PhoneRelay.Reload();
+                UpdatePhoneFields();
+            };
+            phoneServiceNote = Label(page, "", S(120), y - S(12));
+            phoneServiceNote.ForeColor = Muted;
+            y += S(40);
+
+            phoneServerLabel = Label(page, "Server", S(24), y + S(3));
+            phoneServerBox = TextField(page, y, "phoneServer", false);
+            y += S(38);
+            phoneTargetLabel = Label(page, "Topic", S(24), y + S(3));
+            phoneTargetBox = TextField(page, y, "phoneTarget", false);
+            y += S(38);
+            phoneTokenLabel = Label(page, "Token", S(24), y + S(3));
+            phoneTokenBox = TextField(page, y, "phoneToken", true);
+            y += S(42);
+
+            phoneAwayBox = Check(page, "Only while I'm away: locked, or no input for 5 minutes", S(24), y);
+            phoneAwayBox.CheckedChanged += delegate { if (!loading) { Settings.Set("phoneOnlyAway", phoneAwayBox.Checked ? "1" : "0"); PhoneRelay.Reload(); } };
+            y += S(28);
+            phoneDetailsBox = Check(page, "Include the message text, not just the app and the title", S(24), y);
+            phoneDetailsBox.CheckedChanged += delegate { if (!loading) { Settings.Set("phoneDetails", phoneDetailsBox.Checked ? "1" : "0"); PhoneRelay.Reload(); } };
+            y += S(38);
+
+            Label(page, "Skip apps", S(24), y + S(3));
+            phoneSkipBox = TextField(page, y, "phoneSkip", false);
+            y += S(30);
+            var skipNote = Label(page, "Separated by commas, e.g. Outlook, Teams", S(120), y);
+            skipNote.ForeColor = Muted;
+            y += skipNote.Height + S(16);
+
+            phoneTestButton = FlatButton(page, "Send a test", new Rectangle(S(24), y, S(130), S(30)));
+            phoneStatus = Label(page, "", S(166), y + S(6));
+            phoneStatus.ForeColor = Muted;
+            phoneTestButton.Click += delegate
+            {
+                phoneTestButton.Enabled = false;
+                phoneStatus.ForeColor = Muted;
+                phoneStatus.Text = "Sending…";
+                System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    string error = PhoneRelay.SendTest();
+                    string problem = error == null ? PhoneRelay.AccessProblem() : null;
+                    try
+                    {
+                        BeginInvoke((Action)delegate
+                        {
+                            phoneTestButton.Enabled = true;
+                            phoneStatus.ForeColor = error == null && problem == null ? Color.FromArgb(120, 210, 140) : Color.FromArgb(255, 140, 120);
+                            phoneStatus.Text = error ?? (problem == null ? "Sent. Check your phone." : "Sent, but " + problem);
+                        });
+                    }
+                    catch (InvalidOperationException) { }
+                });
+            };
+            y += S(46);
+
+            var privacy = Label(page, "Sends the app's name, the title and, if ticked, the text to the service you pick. "
+                + "On ntfy.sh anyone who knows a topic can read it: make it long and random. The token is stored encrypted.", S(24), y);
+            privacy.ForeColor = Muted;
+        }
+
+        /// A one-line text box at the right of a row's label; saved to Settings as it's typed.
+        TextBox TextField(Panel page, int y, string key, bool secret)
+        {
+            var box = new TextBox
+            {
+                Bounds = new Rectangle(S(120), y, S(330), S(26)),
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Field,
+                ForeColor = Color.White,
+                UseSystemPasswordChar = secret,
+            };
+            box.TextChanged += delegate
+            {
+                if (loading) return;
+                Settings.Set(key, secret ? PhoneRelay.Protect(box.Text) : box.Text.Trim());
+                PhoneRelay.Reload();
+            };
+            page.Controls.Add(box);
+            return box;
+        }
+
+        void ReloadPhone()
+        {
+            phoneServiceBox.SelectedIndex = (int)PhoneRelay.Service;
+            phoneServerBox.Text = Settings.Get("phoneServer") ?? "";
+            phoneTargetBox.Text = Settings.Get("phoneTarget") ?? "";
+            phoneTokenBox.Text = PhoneRelay.Unprotect(Settings.Get("phoneToken"));
+            phoneSkipBox.Text = Settings.Get("phoneSkip") ?? "";
+            phoneAwayBox.Checked = Settings.Get("phoneOnlyAway") != "0";
+            phoneDetailsBox.Checked = Settings.Get("phoneDetails") != "0";
+            UpdatePhoneFields();
+        }
+
+        /// Which boxes the picked service uses, and what they're called.
+        void UpdatePhoneFields()
+        {
+            var service = (PhoneService)Math.Max(0, phoneServiceBox.SelectedIndex);
+            bool on = service != PhoneService.Off;
+            phoneServerLabel.Text = service == PhoneService.Webhook ? "URL" : "Server";
+            phoneTargetLabel.Text = service == PhoneService.Bark ? "Device key" : "Topic";
+            phoneTargetLabel.Visible = phoneTargetBox.Visible = service != PhoneService.Webhook;
+            phoneTokenLabel.Visible = phoneTokenBox.Visible = service == PhoneService.Ntfy;
+            foreach (Control c in new Control[] { phoneServerBox, phoneTargetBox, phoneTokenBox, phoneSkipBox, phoneAwayBox, phoneDetailsBox, phoneTestButton })
+                c.Enabled = on;
+            string[] notes =
+            {
+                "",
+                "Subscribe to the same topic in the ntfy app. Leave Server empty for ntfy.sh.",
+                "Paste the key the Bark app shows. Leave Server empty for api.day.app.",
+                "Each one is POSTed to the URL as JSON: app, title, body, time.",
+            };
+            phoneServiceNote.Text = notes[(int)service];
         }
 
 // MARK: Activities
@@ -524,6 +670,7 @@ namespace WinNotch
                 batteryLimit.Value = Math.Max(batteryLimit.Minimum, Math.Min(batteryLimit.Maximum, notch.AlertBattery));
                 gpuBackgroundBox.Checked = notch.GpuBackground;
                 UpdateAlertFields();
+                ReloadPhone();
             }
             finally { loading = false; }
         }

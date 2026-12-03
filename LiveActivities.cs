@@ -427,6 +427,7 @@ namespace WinNotch
                 case "hot": ShowHotAlert("cpu", "CPU", 94); break;
                 case "song": if (NowPlaying != null) ShowSongActivity(NowPlaying); break;
                 case "battery": ShowBatteryAlert(false); break;
+                case "timer": StartTimer(); PhaseEnded(true); break; // a Pomodoro focus phase ending
                 default: ShowMessage("test", "Live activities", "work", 3); break;
             }
         }
