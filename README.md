@@ -96,7 +96,7 @@ greyed out with the reason.
 | --- | --- | --- |
 | CPU | Usage, temperature, clock speed, power | System times; performance counters (Thermal Zone, Processor Information, Energy Meter) |
 | Memory | Usage | `GlobalMemoryStatusEx` |
-| GPU | Usage, temperature, clock speed, power, fan speed | NVML, only while the notch is open, so a laptop's GPU can sleep |
+| GPU | Usage, temperature, clock speed, power, fan speed | NVML, while the notch is open or background GPU monitoring is enabled |
 | Frame rate | FPS, 1% low | DXGI and D3D9 present events of the app in front (or the child process that draws for it, as browsers do) |
 | Network | Download and upload speed | Wi-Fi and Ethernet adapters |
 | Now Playing | Cover, title, level bars | Windows' media sessions (System Media Transport Controls); levels from the output's Core Audio peak meter |
@@ -123,8 +123,8 @@ Notes:
 - CPU temperature is the hottest ACPI thermal zone, which follows the CPU on laptops.
 - 1% low is the average rate of the slowest 1% of frames over the last 10 seconds.
 - GPU voltage isn't shown: NVML doesn't provide it. Laptop GPUs usually don't report a fan.
-- The GPU chart in the detail view starts when the notch opens, because the GPU is only read
-  then. The other charts always cover the full minute.
+- Enable **Watch the GPU in the background** in Settings → Activities to fill the GPU chart
+  while the notch is closed. This can keep a laptop's GPU awake.
 
 ## Privacy
 

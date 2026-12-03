@@ -35,6 +35,7 @@ namespace WinNotch
 
         // Clicks in the detail view: regions recorded as the cards draw.
         readonly List<KeyValuePair<RectangleF, Action<PointF>>> detailHits = new List<KeyValuePair<RectangleF, Action<PointF>>>();
+        MediaSource seekSource;
         bool seeking;
         RectangleF seekBar;
         float seekFraction;
@@ -180,7 +181,7 @@ namespace WinNotch
             int offset = t < 2.0 ? 0 : (int)Math.Round((t - 2.0) / cycle * (width + gap));
 
             cg.Flush(FlushIntention.Sync);
-            Native.IntersectClipRect(contentDc, x, 0, x + slot, bottom);
+            Native.IntersectClipRect(contentDc, x, rowOffset, x + slot, bottom + rowOffset);
             PutText(text, font, brightness, alpha, x - offset, bottom, -1, true);
             if (offset > 0) PutText(text, font, brightness, alpha, x - offset + width + gap, bottom, -1, true);
             Native.SelectClipRgn(contentDc, IntPtr.Zero);
@@ -482,6 +483,7 @@ namespace WinNotch
 
         void BeginSeek(PointF point)
         {
+            seekSource = NowPlaying;
             seeking = true;
             Capture = true;
             MoveSeek(point.X);
@@ -498,7 +500,10 @@ namespace WinNotch
             seeking = false;
             Capture = false;
             var now = NowPlaying;
-            if (now != null && now.Duration > TimeSpan.Zero)
+            var original = seekSource;
+            seekSource = null;
+            if (now != null && original != null && now.Id == original.Id && now.Title == original.Title
+                && now.Artist == original.Artist && now.Album == original.Album && now.CanSeek && now.Duration > TimeSpan.Zero)
             {
                 var position = TimeSpan.FromSeconds(seekFraction * now.Duration.TotalSeconds);
                 Program.Log("media: seek to " + Clock(position));

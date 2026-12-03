@@ -176,7 +176,7 @@ namespace WinNotch
     sealed partial class NotchWindow : Form
     {
         // Shape sizes, in DIPs (scaled by the monitor's DPI).
-        const float NotchH = 32f, NotchTop = 8f, NotchBottom = 14f;
+        const float RowHeight = 32f, NotchTop = 8f, NotchBottom = 14f;
         const float BumpW = 64f, BumpH = 6f, BumpTop = 3f, BumpBottom = 3f;
         const float ShadowPad = 14f;
         const float MinNotchW = 180f;
@@ -287,6 +287,13 @@ namespace WinNotch
             if (savedShow != null && Enum.TryParse(savedShow, out savedItems)) shown = savedItems;
             order = ParseOrder(Settings.Get("order"));
             shortcut = Shortcut.Parse(Settings.Get("shortcut"));
+            TwoRows = Settings.Get("twoRows") == bool.TrueString;
+            foreach (string name in (Settings.Get("lowerRow") ?? "").Split(','))
+            {
+                Group group;
+                if (Enum.TryParse(name, out group) && Enum.IsDefined(typeof(Group), group) && !lowerRow.Contains(group))
+                    lowerRow.Add(group);
+            }
             LoadLiveSettings();
             MeterStyle savedStyle;
             if (Enum.TryParse(Settings.Get("meter"), out savedStyle)) meterStyle = savedStyle;
@@ -464,8 +471,32 @@ namespace WinNotch
                 if (Native.GetDpiForMonitor(monitor, 0, out dpiX, out dpiY) != 0) dpiX = 96;
             }
             catch { dpiX = 96; }
-            scale = dpiX / 96f;
+            displayScale = dpiX / 96f;
+            canvasH = (int)Math.Ceiling((2 * RowHeight + DetailH + 8 + ShadowPad) * displayScale);
+            canvasW = 0;
+            groupX.Clear(); // pixel positions from another scale; they re-seed in place
+            UpdateTargetWidth();
+            notchW = notchWTarget;
+            wv = 0;
+        }
 
+        internal bool TwoRows { get; private set; }
+        float NotchH { get { return TwoRows && lowerRow.Exists(Shows) ? RowHeight * 2 : RowHeight; } }
+        int rowOffset;
+        readonly System.Collections.Generic.List<Group> lowerRow = new System.Collections.Generic.List<Group>();
+
+        internal void SetTwoRows(bool enabled)
+        {
+            TwoRows = enabled;
+            Settings.Set("twoRows", enabled.ToString());
+            MoveToDisplay(displayName, false);
+        }
+
+        float displayScale = 1f;
+
+        void SetLayoutScale(float value)
+        {
+            scale = value;
             if (fontScale != scale)
             {
                 fontScale = scale;
@@ -478,19 +509,22 @@ namespace WinNotch
                 mediaIconFont = MakeIconFont(19f);
             }
 
-            maxNotchW = screen.Width / scale - 40;
-            canvasH = (int)Math.Ceiling((NotchH + DetailH + 8 + ShadowPad) * scale);
-            canvasW = 0;
-            groupX.Clear(); // pixel positions from another scale; they re-seed in place
-            UpdateTargetWidth();
-            notchW = notchWTarget;
-            wv = 0;
         }
 
         /// The notch hugs what it shows; the detail is at least as wide as its cards need.
         void UpdateTargetWidth()
         {
-            headerWTarget = Clamp(ContentWidth() / scale, MinNotchW, maxNotchW);
+            float available = screen.Width - 40 * displayScale;
+            SetLayoutScale(displayScale);
+            float needed = ContentWidth();
+            // Measure again after scaling because font metrics round to whole pixels.
+            while (needed > available && scale > 0.15f)
+            {
+                SetLayoutScale(Math.Max(0.15f, scale * Math.Min(0.98f, available / needed)));
+                needed = ContentWidth();
+            }
+            maxNotchW = available / scale;
+            headerWTarget = Clamp(needed / scale, MinNotchW, maxNotchW);
             // An activity on screen sets the shape's width; the header keeps its own layout.
             notchWTarget = ActivityVisible ? Clamp(activity.Width, MinNotchW, maxNotchW) : headerWTarget;
             detailWTarget = DetailWidth();
@@ -1377,6 +1411,17 @@ namespace WinNotch
             return total;
         }
 
+        System.Collections.Generic.List<Group> TakeLowerRow(System.Collections.Generic.List<Group> left, System.Collections.Generic.List<Group> right)
+        {
+            var bottom = new System.Collections.Generic.List<Group>();
+            if (TwoRows)
+                foreach (var wing in new[] { left, right })
+                {
+                    bottom.AddRange(wing.FindAll(lowerRow.Contains));
+                    wing.RemoveAll(lowerRow.Contains);
+                }
+            return bottom;
+        }
         /// Pixels the open notch needs for what's shown. With the clock, it sits dead center with
         /// room for the wider side on both sides; without it, one centered row.
         float ContentWidth()
@@ -1384,11 +1429,12 @@ namespace WinNotch
             float s = scale;
             System.Collections.Generic.List<Group> left, right;
             Arrange(out left, out right);
+            var bottom = TakeLowerRow(left, right);
             int leftW = RowWidth(left), rightW = RowWidth(right);
             float content = Shows(Item.Clock)
                 ? 2 * Math.Max(leftW, rightW) + Measure("00:00", fontTime) + 2 * ClockGap * s
                 : leftW;
-            return 2 * (NotchTop + WingPad) * s + content;
+            return 2 * (NotchTop + WingPad) * s + Math.Max(content, RowWidth(bottom));
         }
 
         /// Where each shown group belongs for the target width: the left side from the left
@@ -1402,13 +1448,19 @@ namespace WinNotch
             groupTarget.Clear();
             groupW.Clear();
 
-            float half = headerWTarget * s / 2, inner = (NotchTop + WingPad) * s;
-            float x = Shows(Item.Clock) ? -half + inner : -RowWidth(left) / 2f;
-            foreach (var g in left) { groupW[g] = GroupWidth(g); groupTarget[g] = x; x += groupW[g] + gap; }
-            x = half - inner - RowWidth(right);
-            foreach (var g in right) { groupW[g] = GroupWidth(g); groupTarget[g] = x; x += groupW[g] + gap; }
-
-            // New groups appear in place; gone ones are forgotten.
+            float clockSpace = Measure("00:00", fontTime) / 2f + ClockGap * s;
+            var bottom = TakeLowerRow(left, right);
+            foreach (var wing in new[] { left, right, bottom })
+            {
+                int width = RowWidth(wing);
+                float x = wing == bottom || !Shows(Item.Clock) ? -width / 2f : wing == left ? -clockSpace - width : clockSpace;
+                foreach (var g in wing)
+                {
+                    groupTarget[g] = x;
+                    groupW[g] = GroupWidth(g);
+                    x += groupW[g] + gap;
+                }
+            }            // New groups appear in place; gone ones are forgotten.
             foreach (var pair in groupTarget)
                 if (!groupX.ContainsKey(pair.Key)) groupX[pair.Key] = pair.Value;
             var gone = new System.Collections.Generic.List<Group>();
@@ -1450,7 +1502,7 @@ namespace WinNotch
             float s = scale;
             int left = (int)Math.Ceiling(x0 + rt + rb);
             int right = (int)Math.Floor(x0 + w - rt - rb);
-            int bottom = (int)Math.Floor(Math.Min(h, NotchH * s)); // the header row
+            int bottom = (int)Math.Floor(Math.Min(h, RowHeight * s)); // the header row
             if (right - left < 4 || bottom < 4) return;
 
             cg.Clear(NotchBackground());
@@ -1464,7 +1516,9 @@ namespace WinNotch
                 foreach (var pair in groupX)
                 {
                     if (lift > 0 && pair.Key == dragGroup) continue;
+                    SetRowOffset(pair.Key);
                     DrawGroup(pair.Key, center + (int)Math.Round(pair.Value), bottom, header, true);
+                    ClearRowOffset();
                 }
                 if (Shows(Item.Clock))
                     PutText(DateTime.Now.ToString("HH:mm", English), fontTime, 255, header, center, bottom, 0, true);
@@ -1473,19 +1527,24 @@ namespace WinNotch
 
             if (lift > 0 && groupW.ContainsKey(dragGroup))
             {
+                SetRowOffset(dragGroup);
                 // The lifted group: on a grey pill, following the pointer.
                 int gx = center + (int)Math.Round(dragging ? dragX : groupX[dragGroup]);
-                // Kept inside the drawable area, so its ends stay round even while it settles at
-                // an edge slot after a drop.
+                // The notch can shrink as the drop changes rows, while the item is still lifted.
+                int minX = left + 1;
+                int maxX = Math.Max(minX, right - groupW[dragGroup] - 1);
+                gx = Math.Max(minX, Math.Min(gx, maxX));
                 inkRight = int.MinValue;
                 DrawGroup(dragGroup, gx, bottom, alpha, false); // where its last character ends
                 float pillLeft = Math.Max(gx - PillPadX * s, left + 1);
                 float pillRight = Math.Min(inkRight + PillPadX * s, right - 1);
                 var pill = new RectangleF(pillLeft, PillPadY * s, pillRight - pillLeft, bottom - 2 * PillPadY * s);
-                using (var brush = new SolidBrush(Gray((int)(46 * lift), alpha)))
-                using (var path = RoundRect(pill, pill.Height / 2))
-                    cg.FillPath(brush, path);
+                if (pill.Width > 0 && pill.Height > 0)
+                    using (var brush = new SolidBrush(Gray((int)(46 * lift), alpha)))
+                    using (var path = RoundRect(pill, pill.Height / 2))
+                        cg.FillPath(brush, path);
                 DrawGroup(dragGroup, gx, bottom, alpha, true);
+                ClearRowOffset();
             }
 
             // The cards fade in once the detail is mostly open.
@@ -1517,6 +1576,20 @@ namespace WinNotch
             }
         }
 
+        void SetRowOffset(Group group)
+        {
+            if (!TwoRows || !lowerRow.Contains(group)) return;
+            rowOffset = (int)Math.Round(RowHeight * scale);
+            cg.TranslateTransform(0, rowOffset);
+        }
+
+        void ClearRowOffset()
+        {
+            if (rowOffset == 0) return;
+            cg.TranslateTransform(0, -rowOffset);
+            rowOffset = 0;
+        }
+
         // MARK: Dragging
 
         /// The group under a point in window coordinates (with half a gap of slack either side).
@@ -1527,6 +1600,7 @@ namespace WinNotch
             float rel = point.X - canvasW / 2f, slack = ItemGap * scale / 2;
             foreach (var pair in groupX)
             {
+                if ((TwoRows && lowerRow.Contains(pair.Key)) != (point.Y >= RowHeight * scale)) continue;
                 int w;
                 if (!groupW.TryGetValue(pair.Key, out w)) continue;
                 if (rel >= pair.Value - slack && rel <= pair.Value + w + slack) { hit = pair.Key; return true; }
@@ -1537,13 +1611,14 @@ namespace WinNotch
         void OnPress(MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            // In the open detail view, presses go to the cards (media buttons, seek bar...).
-            if (dTarget > 0.5 && dp > 0.9)
+            // The expanded view keeps its draggable header above the interactive cards.
+            bool detailOpen = dTarget > 0.5 && dp > 0.9;
+            if (detailOpen && e.Y > NotchH * scale)
             {
                 OnDetailPress(e.Location);
                 return;
             }
-            if (target < 0.5 || p < 0.9 || dTarget > 0.5 || dp > 0.05) return;
+            if (target < 0.5 || p < 0.9 || activityMix > 0.05 || (!detailOpen && (dTarget > 0.5 || dp > 0.05))) return;
             Group g;
             if (!HitGroup(e.Location, out g)) return;
             pressing = true;
@@ -1601,9 +1676,25 @@ namespace WinNotch
             // The group may go as far as its pill still fits inside the drawable area (which
             // ends where the notch's bottom corners start to round).
             float reach = (NotchTop + NotchBottom + PillPadX) * s + 1;
-            dragX = Clamp(pointerX - canvasW / 2f - grabOffset, -half + reach, Math.Max(-half + reach, half - reach - w));
-            float middle = dragX + w / 2f;
+            float leftLimit = -half + reach;
+            float rightLimit = Math.Max(leftLimit, half - reach - w);
+            float requestedX = pointerX - canvasW / 2f - grabOffset;
+            dragX = Clamp(requestedX, leftLimit, rightLimit);
+            float middle = requestedX + w / 2f;
+            // A wide item can reach the edge before its center crosses a narrow neighbor.
+            if (rightLimit > leftLimit)
+            {
+                if (requestedX <= leftLimit) middle = float.NegativeInfinity;
+                if (requestedX >= rightLimit) middle = float.PositiveInfinity;
+            }
 
+            bool toLower = TwoRows && lastPointer.Y >= RowHeight * scale;
+            bool rowChanged = TwoRows && toLower != lowerRow.Contains(dragGroup);
+            if (rowChanged)
+            {
+                if (toLower) lowerRow.Add(dragGroup);
+                else lowerRow.Remove(dragGroup);
+            }
             var seq = new System.Collections.Generic.List<int>(order);
             seq.Remove((int)dragGroup);
             int insertAt = seq.Count;
@@ -1612,7 +1703,7 @@ namespace WinNotch
                 float c;
                 if (seq[i] == ClockSlot)
                 {
-                    if (!Shows(Item.Clock)) continue;
+                    if (!Shows(Item.Clock) || toLower) continue;
                     c = 0;
                 }
                 else
@@ -1620,13 +1711,14 @@ namespace WinNotch
                     var g = (Group)seq[i];
                     float gx;
                     if (!Shows(g) || !groupX.TryGetValue(g, out gx)) continue;
+                    if (TwoRows && lowerRow.Contains(g) != (lastPointer.Y >= RowHeight * scale)) continue;
                     c = gx + groupW[g] / 2f;
                 }
                 if (c > middle) { insertAt = i; break; }
             }
             seq.Insert(insertAt, (int)dragGroup);
 
-            if (!SameOrder(seq, dragOrder))
+            if (rowChanged || !SameOrder(seq, dragOrder))
             {
                 dragOrder = seq;
                 UpdateTargetWidth(); // the sides may rebalance
@@ -1641,6 +1733,7 @@ namespace WinNotch
             order = dragOrder;
             dragOrder = null;
             groupX[dragGroup] = dragX; // glide from where it was dropped into its slot
+            Settings.Set("lowerRow", string.Join(",", lowerRow));
             Settings.Set("order", SerializeOrder(order));
             Program.Log("drag: dropped " + dragGroup + ", order " + SerializeOrder(order));
             UpdateTargetWidth();
@@ -1911,7 +2004,7 @@ namespace WinNotch
                 IntPtr old = Native.SelectObject(contentDc, font);
                 int v = (int)(brightness * alpha);
                 Native.SetTextColor(contentDc, v | v << 8 | v << 16);
-                var rect = new Native.RECT { Left = start, Top = top, Right = start + width + 2, Bottom = bottom };
+                var rect = new Native.RECT { Left = start, Top = top + rowOffset, Right = start + width + 2, Bottom = bottom + rowOffset };
                 Native.DrawText(contentDc, text, -1, ref rect, 0x20 | 0x4 | 0x800 | 0x100); // SINGLELINE | VCENTER | NOPREFIX | NOCLIP
                 Native.SelectObject(contentDc, old);
                 Native.GdiFlush();
@@ -2056,7 +2149,11 @@ namespace WinNotch
             var autostartItem = new ToolStripMenuItem("Launch at login", null, delegate { SetAutostart(!Autostart.IsOn); });
             menu.Opening += delegate { autostartItem.Checked = Autostart.IsOn; };
             menu.Items.Add(autostartItem);
-            menu.Items.Add(new ToolStripMenuItem("Settings\u2026", null, delegate { OpenSettings(null); }));
+            menu.Items.Add(new ToolStripMenuItem("Settings\u2026", null, delegate
+            {
+                // Let the context menu finish closing before activating the settings window.
+                BeginInvoke((Action)(() => OpenSettings(null)));
+            }));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Quit WinNotch", null, delegate { Application.Exit(); }));
             RefreshDisplayMenu();
@@ -2177,11 +2274,14 @@ namespace WinNotch
             if (page != null) settingsWindow.ShowPage(page);
             settingsWindow.Show();
             if (settingsWindow.WindowState == FormWindowState.Minimized) settingsWindow.WindowState = FormWindowState.Normal;
-            // Windows won't let a background app take the foreground, but it may reorder its
-            // own windows: a moment as topmost puts the window in front of whatever is there.
-            settingsWindow.TopMost = true;
-            settingsWindow.TopMost = false;
             settingsWindow.Activate();
+            if (Native.GetForegroundWindow() != settingsWindow.Handle)
+            {
+                // Raise the window even if Windows leaves keyboard focus with another app.
+                settingsWindow.TopMost = true;
+                settingsWindow.Activate();
+                settingsWindow.TopMost = false;
+            }
         }
 
         internal NotchMode Mode { get { return mode; } }

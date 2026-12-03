@@ -113,23 +113,22 @@ namespace WinNotch
             StartAnimation();
         }
 
-        /// What the sensor thread reads: what the header shows, plus everything a card shows
-        /// while the detail is open.
+        /// Read the displayed items, plus the data needed by the charts and alerts.
         void UpdateSensorNeeds()
         {
             var needed = shown;
-            if (dTarget > 0.5)
+            if (dTarget > 0.5 && Shows(Group.Cpu)) needed |= Item.CpuTemp | Item.CpuClock | Item.CpuPower;
+            bool gpuShown = Shows(Group.Gpu);
+            if (gpuShown)
             {
-                if (Shows(Group.Cpu)) needed |= Item.CpuTemp | Item.CpuClock | Item.CpuPower;
-                if (Shows(Group.Gpu)) needed |= Item.Gpu | Item.GpuTemp | Item.GpuClock | Item.GpuPower;
+                needed |= Item.Gpu; // The GPU chart tracks utilization even if the header only shows temperature.
+                if (dTarget > 0.5 || gpuBackground) needed |= Item.GpuTemp | Item.GpuClock | Item.GpuPower;
             }
-            // Temperature alerts watch the CPU always, and the GPU in the background only when
-            // asked to (reading it keeps a laptop's GPU awake).
             bool alerts = (live & LiveKind.Alerts) != 0;
             if (alerts) needed |= Item.CpuTemp;
             if (alerts && gpuBackground) needed |= Item.GpuTemp;
-            sensors.GpuAlways = alerts && gpuBackground;
             sensors.Needed = (int)needed;
+            sensors.GpuAlways = gpuBackground && (gpuShown || alerts);
         }
 
         /// Once a second, from the metrics tick.
@@ -137,7 +136,7 @@ namespace WinNotch
         {
             cpuHistory.Push((float)cpu);
             memHistory.Push((float)mem);
-            gpuHistory.Push(target > 0.5 && Shows(Group.Gpu) ? sensors.GpuUsage : float.NaN);
+            gpuHistory.Push((target > 0.5 || sensors.GpuAlways) && Shows(Group.Gpu) ? sensors.GpuUsage : float.NaN);
             bool network = Shows(Item.Network);
             downHistory.Push(network ? (float)netDown : float.NaN);
             upHistory.Push(network ? (float)netUp : float.NaN);

@@ -20,7 +20,7 @@ namespace WinNotch
     /// One player, as of `Read`.
     sealed class MediaSource
     {
-        public string Id;          // the app's id, plus #n if it has several sessions
+        public string Id;          // stable for the lifetime of this session
         public string AppId;       // SourceAppUserModelId: "QQMusic.exe", "Spotify.exe", a package id...
         public string AppName;
         public Bitmap AppIcon;
@@ -107,22 +107,29 @@ namespace WinNotch
             string currentId = null;
             var snapshot = new List<MediaSource>();
             var ids = new List<KeyValuePair<string, GlobalSystemMediaTransportControlsSession>>();
-            var seen = new Dictionary<string, int>();
+
 
             foreach (var session in sessions)
             {
                 Subscribe(session);
                 string appId = session.SourceAppUserModelId ?? "";
-                int n;
-                seen.TryGetValue(appId, out n);
-                seen[appId] = n + 1;
-                string id = n == 0 ? appId : appId + "#" + n;
+                string id = null;
+                foreach (var previous in live)
+                    if (ReferenceEquals(previous.Value, session)) { id = previous.Key; break; }
+                if (id == null) id = Guid.NewGuid().ToString();
                 ids.Add(new KeyValuePair<string, GlobalSystemMediaTransportControlsSession>(id, session));
-                if (currentId == null && current != null && appId == current.SourceAppUserModelId) currentId = id;
+                if (ReferenceEquals(current, session)) currentId = id;
 
                 var source = Read(id, appId, session);
                 if (source != null) snapshot.Add(source);
             }
+            foreach (var previous in live)
+                if (!ids.Exists(pair => pair.Key == previous.Key))
+                {
+                    artKeys.Remove(previous.Key);
+                    artCache.Remove(previous.Key);
+                    accentCache.Remove(previous.Key);
+                }
             live = ids;
             if (Program.Debug)
             {
@@ -197,9 +204,9 @@ namespace WinNotch
                 }
             }
             Bitmap cached;
-            if (artCache.TryGetValue(id, out cached)) source.Art = cached;
+            if (artKeys.TryGetValue(id, out cachedKey) && cachedKey == key && artCache.TryGetValue(id, out cached)) source.Art = cached;
             Color accent;
-            if (accentCache.TryGetValue(id, out accent)) source.Accent = accent;
+            if (source.Art != null && accentCache.TryGetValue(id, out accent)) source.Accent = accent;
             return source;
         }
 

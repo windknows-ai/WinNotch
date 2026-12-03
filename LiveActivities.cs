@@ -91,6 +91,7 @@ namespace WinNotch
             Settings.Set("alertBattery", batteryLimit.ToString());
             Settings.Set("gpuBackground", watchGpu ? "true" : "false");
             UpdateSensorNeeds();
+            sensors.Poke();
         }
 
         /// Starts the watchers (from OnShown; their events come back on this thread).
@@ -354,7 +355,7 @@ namespace WinNotch
             IntPtr old = Native.SelectObject(contentDc, font);
             var c = Dim(color, alpha);
             Native.SetTextColor(contentDc, c.R | c.G << 8 | c.B << 16);
-            var rect = new Native.RECT { Left = start, Top = top, Right = start + width + 2, Bottom = bottom };
+            var rect = new Native.RECT { Left = start, Top = top + rowOffset, Right = start + width + 2, Bottom = bottom + rowOffset };
             Native.DrawText(contentDc, text, -1, ref rect, 0x20 | 0x4 | 0x800 | 0x100); // SINGLELINE | VCENTER | NOPREFIX | NOCLIP
             Native.SelectObject(contentDc, old);
             Native.GdiFlush();

@@ -31,7 +31,7 @@ namespace WinNotch
         /// Items currently shown (Item flags) and whether the notch is open.
         public volatile int Needed;
         public volatile bool Open;
-        /// Read the GPU even while the notch is closed (background temperature alerts).
+        /// Read the GPU even while the notch is closed for chart history or temperature alerts.
         public volatile bool GpuAlways;
 
         readonly AutoResetEvent wake = new AutoResetEvent(false);
@@ -250,7 +250,7 @@ namespace WinNotch
             if (logfile == IntPtr.Zero) logfile = Marshal.AllocHGlobal(448);
             Zero(logfile, 448);
             Marshal.WriteIntPtr(logfile, 8, loggerName);
-            Marshal.WriteInt32(logfile, 28, 0x00000100 | 0x10000000); // REAL_TIME | EVENT_RECORD
+            Marshal.WriteInt32(logfile, 28, 0x00000100 | 0x10000000 | 0x00001000); // REAL_TIME | EVENT_RECORD | RAW_TIMESTAMP (QPC)
             Marshal.WriteIntPtr(logfile, 424, Marshal.GetFunctionPointerForDelegate(callback));
             trace = Etw.OpenTrace(logfile);
             if (trace == ulong.MaxValue)
@@ -364,7 +364,7 @@ namespace WinNotch
         }
 
         /// Frames per second over the last `seconds` seconds (oldest first) for whichever of pids
-        /// presented most recently, ending at its newest frame. Seconds before its first recorded
+        /// presented most recently, ending at the current time. Seconds before its first recorded
         /// frame are NaN.
         public float[] History(System.Collections.Generic.ICollection<int> pids, int seconds)
         {
@@ -382,7 +382,7 @@ namespace WinNotch
                 }
                 if (best == null) return result;
 
-                long newest = best.Last;
+                long newest = Stopwatch.GetTimestamp();
                 int start = (best.Head - best.Count + best.Stamps.Length) % best.Stamps.Length;
                 long oldest = best.Stamps[start];
                 for (int i = 0; i < seconds; i++)
@@ -390,8 +390,9 @@ namespace WinNotch
                 for (int i = 0; i < best.Count; i++)
                 {
                     long age = newest - best.Stamps[(start + i) % best.Stamps.Length];
+                    if (age < 0 || age >= (long)seconds * frequency) continue;
                     int bin = seconds - 1 - (int)(age / frequency);
-                    if (bin >= 0) result[bin]++;
+                    result[bin]++;
                 }
             }
             return result;

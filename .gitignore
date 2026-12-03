@@ -12,3 +12,7 @@ WinNotch.log
 *.user
 Thumbs.db
 desktop.ini
+
+# Local QA recordings and notes from desktop test runs
+.qa-winnotch/
+HANDOFF.md

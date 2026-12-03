@@ -28,9 +28,9 @@ namespace WinNotch
         readonly ToolTip tips = new ToolTip();
 
         ComboBox modeBox, displayBox;
-        CheckBox autostartBox;
+        CheckBox autostartBox, twoRowsBox;
         TextBox shortcutBox;
-        Label shortcutNote;
+        Label modeStatus, shortcutNote;
         RadioButton barRadio, ringRadio;
         Button resetButton;
         Screen[] screens = new Screen[0];
@@ -129,11 +129,11 @@ namespace WinNotch
         {
             int y = Heading(page, "General", S(22));
 
-            modeBox = Combo(page, "Mode", ref y);
+            modeBox = Combo(page, "Default", ref y);
             modeBox.Items.AddRange(new object[]
             {
                 "Bump — opens when you point at it",
-                "Auto — notch on the desktop, bump over windows",
+                "Auto — shrinks over windows",
                 "Always show the notch",
             });
             modeBox.SelectedIndexChanged += delegate
@@ -142,6 +142,10 @@ namespace WinNotch
                 var modes = new[] { NotchMode.AlwaysBump, NotchMode.Auto, NotchMode.AlwaysNotch };
                 notch.ChooseMode(modes[modeBox.SelectedIndex]);
             };
+
+            modeStatus = Label(page, "", S(120), y - S(10));
+            modeStatus.ForeColor = Accent;
+            y += S(18);
 
             displayBox = Combo(page, "Display", ref y);
             displayBox.SelectedIndexChanged += delegate
@@ -198,6 +202,9 @@ namespace WinNotch
             };
             y += S(44);
 
+            twoRowsBox = Check(page, "Drag items into a second row", S(120), y);
+            twoRowsBox.CheckedChanged += delegate { if (!loading) notch.SetTwoRows(twoRowsBox.Checked); };
+            y += S(34);
             var note = Label(page, "Settings are saved to %APPDATA%\\WinNotch\\settings.ini", S(24), y);
             note.ForeColor = Muted;
         }
@@ -351,7 +358,7 @@ namespace WinNotch
             gpuBackgroundBox = Check(page, "Watch the GPU in the background", S(44), y);
             gpuBackgroundBox.CheckedChanged += delegate { SaveAlerts(); };
             y += S(26);
-            var gpuNote = Label(page, "Otherwise the GPU is only checked while the notch is open: reading it keeps a laptop's GPU awake.", S(64), y);
+            var gpuNote = Label(page, "Records the GPU chart while the notch is closed. This can keep a laptop's GPU awake.", S(64), y);
             gpuNote.ForeColor = Muted;
         }
 
@@ -384,10 +391,15 @@ namespace WinNotch
         void UpdateAlertFields()
         {
             bool on = (notch.Live & LiveKind.Alerts) != 0;
-            cpuLimit.Enabled = gpuLimit.Enabled = batteryLimit.Enabled = gpuBackgroundBox.Enabled = on;
+            cpuLimit.Enabled = gpuLimit.Enabled = batteryLimit.Enabled = on;
         }
 
         // MARK: Reading the notch's state
+
+        internal void UpdateModeStatus()
+        {
+            modeStatus.Text = notch.ShortcutPinned ? "Pinned open by shortcut" : "";
+        }
 
         void Reload()
         {
@@ -396,6 +408,7 @@ namespace WinNotch
             {
                 var modes = new[] { NotchMode.AlwaysBump, NotchMode.Auto, NotchMode.AlwaysNotch };
                 modeBox.SelectedIndex = Array.IndexOf(modes, notch.Mode);
+                UpdateModeStatus();
 
                 screens = Screen.AllScreens;
                 Array.Sort(screens, (a, b) => NotchWindow.DisplayNumber(a).CompareTo(NotchWindow.DisplayNumber(b)));
@@ -409,6 +422,7 @@ namespace WinNotch
                 }
                 displayBox.Enabled = screens.Length > 1;
 
+                twoRowsBox.Checked = notch.TwoRows;
                 autostartBox.Checked = Autostart.IsOn;
                 if (!recording) ShowShortcut();
 

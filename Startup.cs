@@ -109,6 +109,7 @@ namespace WinNotch
 
         internal Keys CurrentShortcut { get { return shortcut; } }
         internal bool ShortcutWorks { get { return shortcutRegistered || shortcut == Keys.None; } }
+        internal bool ShortcutPinned { get { return pinned; } }
 
         void RegisterShortcut()
         {
@@ -161,6 +162,7 @@ namespace WinNotch
             }
             Program.Log("shortcut: pinned=" + pinned);
             Evaluate();
+            if (settingsWindow != null && !settingsWindow.IsDisposed) settingsWindow.UpdateModeStatus();
         }
 
         internal void SetAutostart(bool on)
