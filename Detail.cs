@@ -241,6 +241,7 @@ namespace WinNotch
         float DetailWidth()
         {
             if (detailPage == DetailPage.Music) return Math.Min(Math.Max(headerWTarget, MusicWidth), maxNotchW);
+            if (detailPage == DetailPage.Shelf) return Math.Min(Math.Max(headerWTarget, ShelfW), maxNotchW);
             var cards = CardGroups();
             if (cards.Count == 0) return headerWTarget;
             float needed = (cards.Count - 1) * CardGap + 2 * (NotchTop + CardInset);

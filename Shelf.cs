@@ -1,0 +1,435 @@
+// The shelf: somewhere to keep files for a moment. Drag files onto the notch (or the bump) and
+// it opens on the shelf; drop them and they stay there, as references (nothing is copied).
+// Drag one out to drop it anywhere (copied or moved as the target decides), click it to open
+// it, or remove it with its ×. While the shelf holds anything, a small tray at the left end of
+// the header shows how many and opens it.
+//
+// The paths are kept in settings.ini ("shelf"), so the shelf survives a restart; files that
+// are gone are dropped from it.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace WinNotch
+{
+    sealed partial class NotchWindow
+    {
+        const float ShelfH = 106f, ShelfW = 560f, TileW = 78f;
+        const int ShelfMost = 24;
+
+        readonly List<string> shelf = new List<string>();
+        bool shelfPinned, fileDragOver;
+        int shelfPress = -1, shelfHover = -1;
+        readonly List<KeyValuePair<int, RectangleF>> tileRects = new List<KeyValuePair<int, RectangleF>>();
+        Point shelfPressPoint;
+        Rectangle shelfButton;
+
+        bool ShelfOpen { get { return detailPage == DetailPage.Shelf && dTarget > 0.5; } }
+
+        void LoadShelf()
+        {
+            shelf.Clear();
+            foreach (string path in (Settings.Get("shelf") ?? "").Split('|'))
+                if (path.Length > 0 && Exists(path) && !shelf.Contains(path)) shelf.Add(path);
+            AllowDrop = true;
+            DragEnter += OnFileDragEnter;
+            DragOver += OnFileDragOver;
+            DragLeave += delegate { SetFileDragOver(false); };
+            MouseLeave += delegate { if (shelfHover >= 0) { shelfHover = -1; Render(); } };
+            DragDrop += OnFileDrop;
+        }
+
+        static bool Exists(string path) { return File.Exists(path) || Directory.Exists(path); }
+
+        void SaveShelf()
+        {
+            Settings.Set("shelf", string.Join("|", shelf.ToArray()));
+            // The tray's slot in the header widens or narrows with it (after this frame: this
+            // can run while drawing).
+            if (IsHandleCreated) BeginInvoke((Action)(() => { UpdateTargetWidth(); StartAnimation(); }));
+        }
+
+        /// Opens the shelf page (pinned: stays until closed; otherwise closes when left).
+        void OpenShelf(bool pinned)
+        {
+            if (ShelfOpen) { shelfPinned |= pinned; return; }
+            if (dTarget > 0.5 || dp > 0.05)
+            {
+                pendingPage = DetailPage.Shelf;
+                pendingPin = pinned;
+                SetDetail(false);
+                return;
+            }
+            detailPage = DetailPage.Shelf;
+            shelfPinned = pinned;
+            UpdateTargetWidth();
+            SetDetail(true);
+            Evaluate();
+            Program.Log("shelf: open (" + shelf.Count + ")");
+        }
+
+        void CloseShelf()
+        {
+            shelfPinned = false;
+            if (ShelfOpen) SetDetail(false);
+            Evaluate();
+        }
+
+        // MARK: Dropping files in
+
+        static string[] DraggedFiles(DragEventArgs e)
+        {
+            return e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop) ? e.Data.GetData(DataFormats.FileDrop) as string[] : null;
+        }
+
+        void OnFileDragEnter(object sender, DragEventArgs e)
+        {
+            if (DraggedFiles(e) == null) { e.Effect = DragDropEffects.None; return; }
+            e.Effect = DragDropEffects.Copy;
+            SetFileDragOver(true);
+        }
+
+        void OnFileDragOver(object sender, DragEventArgs e)
+        {
+            e.Effect = DraggedFiles(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
+        }
+
+        void SetFileDragOver(bool over)
+        {
+            if (over == fileDragOver) return;
+            fileDragOver = over;
+            Program.Log("shelf: files over the notch " + over);
+            if (over)
+            {
+                hovering = true;
+                Evaluate();
+                OpenShelf(false);
+            }
+            Render();
+        }
+
+        void OnFileDrop(object sender, DragEventArgs e)
+        {
+            var files = DraggedFiles(e);
+            SetFileDragOver(false);
+            if (files == null) return;
+            int added = 0;
+            foreach (string path in files)
+            {
+                if (shelf.Contains(path) || !Exists(path)) continue;
+                shelf.Add(path);
+                added++;
+            }
+            while (shelf.Count > ShelfMost) shelf.RemoveAt(0);
+            SaveShelf();
+            Program.Log("shelf: dropped " + added + ", now " + shelf.Count);
+            if (!ShelfOpen) OpenShelf(false);
+            StartAnimation();
+        }
+
+        // MARK: Drawing
+
+        /// The tray at the left end of the header, while the shelf holds anything: an inbox
+        /// outline (drawn, to match the pin's weight at the other end) and how many files.
+        void DrawShelfButton(float x0, int bottom, float alpha)
+        {
+            shelfButton = Rectangle.Empty;
+            if (shelf.Count == 0 && !ShelfOpen) return;
+            float s = scale;
+            int cx = (int)Math.Round(x0 + (NotchTop + 12) * s);
+            bool lit = ShelfOpen || fileDragOver;
+            Color color = fileDragOver ? CpuColor : lit ? Color.FromArgb(235, 235, 235) : Color.FromArgb(120, 120, 120);
+            float cy = bottom / 2f, hw = 6.5f * s, hh = 5.5f * s;
+            using (var pen = new Pen(Dim(color, alpha), 1.25f * s) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                using (var box = RoundRect(new RectangleF(cx - hw, cy - hh, 2 * hw, 2 * hh), 2.5f * s)) cg.DrawPath(pen, box);
+                float slot = cy + 0.8f * s, dip = cy + 2.6f * s, d = 2.6f * s;
+                cg.DrawLines(pen, new[]
+                {
+                    new PointF(cx - hw, slot), new PointF(cx - d - 0.8f * s, slot), new PointF(cx - d, dip),
+                    new PointF(cx + d, dip), new PointF(cx + d + 0.8f * s, slot), new PointF(cx + hw, slot),
+                });
+            }
+            int right = (int)Math.Round(cx + hw);
+            if (shelf.Count > 0)
+                right = PutText(shelf.Count.ToString(), fontSmall, lit ? 235 : 130, alpha, (int)Math.Round(cx + hw + 4 * s), bottom, -1, true);
+            int reach = (int)Math.Round(12 * s);
+            shelfButton = Rectangle.FromLTRB(cx - reach, 0, Math.Max(cx + reach, right + (int)Math.Round(4 * s)), bottom);
+            AddHeaderHit(shelfButton, pt => { if (ShelfOpen) CloseShelf(); else OpenShelf(true); });
+        }
+
+        /// The shelf page: a row of tiles (icon, name, a × to remove), or where to drop.
+        void DrawShelf(float x0, float w, float h, float rt, float alpha)
+        {
+            float s = scale;
+            float left = x0 + rt + 14 * s, right = x0 + w - rt - 14 * s;
+            float top = NotchH * s + 4 * s, bottom = h - 12 * s;
+            var area = RectangleF.FromLTRB(left, top, right, bottom);
+            if (area.Width < 60 * s || area.Height < 30 * s) return;
+
+            // Gone files leave the shelf.
+            if (shelf.RemoveAll(path => !Exists(path)) > 0) SaveShelf();
+
+            if (shelf.Count == 0 || fileDragOver)
+            {
+                using (var pen = new Pen(fileDragOver ? Dim(CpuColor, alpha) : Gray(70, alpha), 1.5f * s) { DashStyle = DashStyle.Dash })
+                using (var path = RoundRect(RectangleF.Inflate(area, -2 * s, -2 * s), 12 * s))
+                    cg.DrawPath(pen, path);
+                if (shelf.Count == 0)
+                {
+                    int cy = (int)Math.Round(area.Y + area.Height / 2);
+                    PutText(fileDragOver ? "Drop to keep them here" : "Drop files here", fontBody, 210, alpha, (int)Math.Round(area.X + area.Width / 2), cy, 0, true, cy - (int)Math.Round(20 * s));
+                    PutText("Drag them out again to use them anywhere", fontSmall, 120, alpha, (int)Math.Round(area.X + area.Width / 2), cy + (int)Math.Round(18 * s), 0, true, cy);
+                    return;
+                }
+            }
+
+            // Tiles, left to right; the count and "Clear" at the far right.
+            float tile = TileW * s, icon = 40 * s;
+            string count = shelf.Count == 1 ? "1 item" : shelf.Count + " items";
+            int sideW = Math.Max(Measure(count, fontSmall), Measure("Clear", fontSmall) + (int)Math.Round(20 * s));
+            float tilesRight = right - sideW - 20 * s;
+            int fits = Math.Max(1, (int)((tilesRight - left) / tile));
+            int first = Math.Max(0, shelf.Count - fits); // the newest, when there are more than fit
+            float x = left;
+            tileRects.Clear();
+            for (int i = first; i < shelf.Count; i++)
+            {
+                string path = shelf[i];
+                var rect = new RectangleF(x, top + 2 * s, tile - 6 * s, Math.Min(area.Height - 4 * s, 86 * s));
+                tileRects.Add(new KeyValuePair<int, RectangleF>(i, rect));
+                bool hot = i == shelfHover || i == shelfPress;
+                if (hot && !fileDragOver)
+                    using (var fill = new SolidBrush(Gray(i == shelfPress ? 40 : 26, alpha)))
+                    using (var round = RoundRect(rect, 12 * s)) cg.FillPath(fill, round);
+
+                // The shell's own image at twice the size, scaled down: crisper than its small one.
+                var image = FileIcon(path, (int)Math.Round(icon * 2));
+                float iconY = rect.Y + 7 * s;
+                if (image != null)
+                {
+                    var old = cg.InterpolationMode;
+                    cg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    using (var att = new ImageAttributes())
+                    {
+                        att.SetColorMatrix(new ColorMatrix { Matrix33 = alpha });
+                        cg.DrawImage(image, new Rectangle((int)Math.Round(rect.X + (rect.Width - icon) / 2), (int)Math.Round(iconY), (int)icon, (int)icon),
+                            0, 0, image.Width, image.Height, GraphicsUnit.Pixel, att);
+                    }
+                    cg.InterpolationMode = old;
+                }
+                int textW = (int)rect.Width - (int)Math.Round(8 * s), mid = (int)Math.Round(rect.X + rect.Width / 2);
+                int nameTop = (int)Math.Round(iconY + icon + 3 * s), nameBottom = nameTop + (int)Math.Round(15 * s);
+                PutText(Fit(ShelfName(path), fontSmall, textW), fontSmall, 215, alpha, mid, nameBottom, 0, true, nameTop);
+                PutText(Fit(ShelfKind(path), fontSmall, textW), fontSmall, 115, alpha, mid, nameBottom + (int)Math.Round(14 * s), 0, true, nameBottom);
+                int index = i;
+                AddHit(rect, pt => { shelfPress = index; shelfPressPoint = Point.Round(pt); }, "tile");
+
+                // ×, on the tile under the pointer only.
+                if (i == shelfHover && shelfPress < 0 && !fileDragOver)
+                {
+                    float r = 7.5f * s, cx = rect.Right - r - 4 * s, cy = rect.Y + r + 4 * s;
+                    using (var fill = new SolidBrush(Gray(62, alpha))) cg.FillEllipse(fill, cx - r, cy - r, 2 * r, 2 * r);
+                    using (var pen = new Pen(Gray(225, alpha), 1.2f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        float d = 2.6f * s;
+                        cg.DrawLine(pen, cx - d, cy - d, cx + d, cy + d);
+                        cg.DrawLine(pen, cx - d, cy + d, cx + d, cy - d);
+                    }
+                    AddHit(new RectangleF(cx - r - 3 * s, cy - r - 3 * s, 2 * r + 6 * s, 2 * r + 6 * s), pt => RemoveFromShelf(index), "remove");
+                }
+                x += tile;
+            }
+            if (first > 0)
+                PutText("+" + first, fontSmall, 130, alpha, (int)Math.Round(tilesRight), (int)Math.Round(top + 14 * s), 1, true, (int)Math.Round(top));
+
+            // How many, and Clear as a quiet text button under it.
+            int sideX = (int)Math.Round(right - 10 * s), midY = (int)Math.Round(area.Y + area.Height / 2);
+            PutText(count, fontSmall, 115, alpha, sideX, midY - (int)Math.Round(4 * s), 1, true, midY - (int)Math.Round(20 * s));
+            int clearW = Measure("Clear", fontSmall) + (int)Math.Round(20 * s);
+            var clear = new RectangleF(sideX - clearW, midY + 2 * s, clearW, 22 * s);
+            using (var pen = new Pen(Gray(60, alpha), 1f * s))
+            using (var round = RoundRect(clear, 11 * s)) cg.DrawPath(pen, round);
+            PutText("Clear", fontSmall, 190, alpha, (int)Math.Round(clear.X + clear.Width / 2), (int)Math.Round(clear.Bottom), 0, true, (int)Math.Round(clear.Y));
+            AddHit(clear, pt => { shelf.Clear(); shelfHover = -1; SaveShelf(); Program.Log("shelf: cleared"); Render(); }, "clear");
+        }
+
+        /// A file's or folder's name as shown on its tile.
+        static string ShelfName(string path)
+        {
+            string name = Path.GetFileName(path.TrimEnd('\\'));
+            return name.Length > 0 ? name : path;
+        }
+
+        readonly Dictionary<string, string> shelfKinds = new Dictionary<string, string>();
+
+        /// The second line of a tile: "XLSX · 269 KB", or "Folder". Cached (it reads the disk).
+        string ShelfKind(string path)
+        {
+            string kind;
+            if (shelfKinds.TryGetValue(path, out kind)) return kind;
+            try
+            {
+                if (Directory.Exists(path)) kind = "Folder";
+                else
+                {
+                    string ext = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
+                    kind = (ext.Length > 0 && ext.Length <= 5 ? ext + " · " : "") + FileSize(new FileInfo(path).Length);
+                }
+            }
+            catch { kind = ""; }
+            if (shelfKinds.Count > 100) shelfKinds.Clear();
+            shelfKinds[path] = kind;
+            return kind;
+        }
+
+        static string FileSize(long bytes)
+        {
+            if (bytes < 1024) return bytes + " B";
+            double kb = bytes / 1024.0;
+            if (kb < 1000) return Math.Round(kb).ToString(English) + " KB";
+            double mb = kb / 1024;
+            if (mb < 1000) return (mb < 10 ? mb.ToString("0.0", English) : Math.Round(mb).ToString(English)) + " MB";
+            return (mb / 1024).ToString("0.0", English) + " GB";
+        }
+
+        /// Tracks the tile under the pointer, for its highlight and ×.
+        void UpdateShelfHover(Point point)
+        {
+            int hover = -1;
+            if (ShelfOpen && dp > 0.9)
+                foreach (var pair in tileRects)
+                    if (pair.Value.Contains(point)) { hover = pair.Key; break; }
+            if (hover == shelfHover) return;
+            shelfHover = hover;
+            Render();
+        }
+
+        void RemoveFromShelf(int index)
+        {
+            if (index < 0 || index >= shelf.Count) return;
+            shelf.RemoveAt(index);
+            shelfPress = shelfHover = -1;
+            SaveShelf();
+            Program.Log("shelf: removed, now " + shelf.Count);
+            Render();
+        }
+
+        // MARK: Dragging out, clicking
+
+        /// From OnPointerMove: a press on a tile that moves becomes a drag out of the notch.
+        void OnShelfPointerMove(Point point)
+        {
+            if (shelfPress < 0) UpdateShelfHover(point);
+            if (shelfPress < 0 || shelfPress >= shelf.Count) return;
+            if (Math.Abs(point.X - shelfPressPoint.X) <= PressSlop && Math.Abs(point.Y - shelfPressPoint.Y) <= PressSlop) return;
+            string path = shelf[shelfPress];
+            shelfPress = -1;
+            Render();
+            Program.Log("shelf: dragging out");
+            var data = new DataObject(DataFormats.FileDrop, new[] { path });
+            var effect = DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+            Program.Log("shelf: dropped out (" + effect + ")");
+            if (!Exists(path)) { shelf.Remove(path); SaveShelf(); } // moved away
+            Render();
+        }
+
+        /// From OnRelease: a press that didn't move opens the file.
+        void OnShelfRelease()
+        {
+            if (shelfPress < 0) return;
+            int index = shelfPress;
+            shelfPress = -1;
+            if (index >= shelf.Count) return;
+            string path = shelf[index];
+            Program.Log("shelf: open file");
+            try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+            catch (Exception e) { Program.Log("shelf: " + e.Message); }
+            Render();
+        }
+
+        // MARK: Icons
+
+        readonly Dictionary<string, Bitmap> fileIcons = new Dictionary<string, Bitmap>();
+
+        /// The shell's icon (or thumbnail) for a file or folder, at a pixel size, cached.
+        Bitmap FileIcon(string path, int size)
+        {
+            string key = size + "|" + path;
+            Bitmap icon;
+            if (fileIcons.TryGetValue(key, out icon)) return icon;
+            icon = ShellImage(path, size);
+            if (fileIcons.Count > 100) fileIcons.Clear();
+            fileIcons[key] = icon;
+            return icon;
+        }
+
+        static Bitmap ShellImage(string path, int size)
+        {
+            IntPtr hbitmap = IntPtr.Zero;
+            try
+            {
+                var iid = typeof(IShellItemImageFactory).GUID;
+                IShellItemImageFactory factory;
+                if (SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out factory) != 0 || factory == null) return null;
+                // SIIGBF_BIGGERSIZEOK: a larger image is fine, it's scaled down.
+                if (factory.GetImage(new SIZE { cx = size, cy = size }, 0x1, out hbitmap) != 0) return null;
+                Marshal.ReleaseComObject(factory);
+                return FromHBitmap(hbitmap);
+            }
+            catch (Exception e) { Program.Log("shelf icon: " + e.Message); return null; }
+            finally { if (hbitmap != IntPtr.Zero) Native.DeleteObject(hbitmap); }
+        }
+
+        /// A 32-bit DIB with alpha (Image.FromHbitmap drops the alpha).
+        static Bitmap FromHBitmap(IntPtr hbitmap)
+        {
+            BITMAP info;
+            GetObject(hbitmap, Marshal.SizeOf(typeof(BITMAP)), out info);
+            if (info.bmBitsPixel != 32 || info.bmBits == IntPtr.Zero) return Image.FromHbitmap(hbitmap);
+            int w = info.bmWidth, h = Math.Abs(info.bmHeight);
+            var result = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            var data = result.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            var row = new byte[w * 4];
+            for (int y = 0; y < h; y++)
+            {
+                // Bottom-up when the height is positive.
+                int source = info.bmHeight > 0 ? h - 1 - y : y;
+                Marshal.Copy(new IntPtr(info.bmBits.ToInt64() + (long)source * info.bmWidthBytes), row, 0, w * 4);
+                Marshal.Copy(row, 0, new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), w * 4);
+            }
+            result.UnlockBits(data);
+            return result;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct SIZE { public int cx, cy; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct BITMAP
+        {
+            public int bmType, bmWidth, bmHeight, bmWidthBytes;
+            public ushort bmPlanes, bmBitsPixel;
+            public IntPtr bmBits;
+        }
+
+        [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellItemImageFactory
+        {
+            [PreserveSig] int GetImage(SIZE size, int flags, out IntPtr hbitmap);
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern int SHCreateItemFromParsingName(string path, IntPtr bindContext, ref Guid iid, out IShellItemImageFactory item);
+
+        [DllImport("gdi32.dll")]
+        static extern int GetObject(IntPtr handle, int size, out BITMAP bitmap);
+    }
+}

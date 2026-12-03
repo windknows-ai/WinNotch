@@ -17,7 +17,7 @@ using System.Drawing.Drawing2D;
 
 namespace WinNotch
 {
-    enum DetailPage { Charts, Music }
+    enum DetailPage { Charts, Music, Shelf }
 
     sealed partial class NotchWindow
     {
@@ -50,7 +50,11 @@ namespace WinNotch
         }
         float DetailHeight
         {
-            get { return detailPage == DetailPage.Music ? MusicH : Lerp(DetailH, ExpandedH, EaseInOut(expandMix)); }
+            get
+            {
+                return detailPage == DetailPage.Music ? MusicH : detailPage == DetailPage.Shelf ? ShelfH
+                    : Lerp(DetailH, ExpandedH, EaseInOut(expandMix));
+            }
         }
         float MusicWidth { get { return visualizer != VisualizerStyle.Off ? MusicVisW : MusicW; } }
         /// Whether the open detail stays when the pointer leaves.
@@ -58,6 +62,7 @@ namespace WinNotch
         {
             get
             {
+                if (detailPage == DetailPage.Shelf) return shelfPinned || fileDragOver;
                 if (mode == NotchMode.AlwaysMusic) return true;
                 return detailPage == DetailPage.Music ? musicPinned
                     : mode == NotchMode.AlwaysDetail || (musicExpanded && musicPinned);
@@ -138,15 +143,16 @@ namespace WinNotch
             if (pendingPage.HasValue)
             {
                 detailPage = pendingPage.Value;
-                musicPinned = pendingPin;
+                if (detailPage == DetailPage.Shelf) shelfPinned = pendingPin;
+                else musicPinned = pendingPin;
                 pendingPage = null;
                 UpdateTargetWidth();
                 SetDetail(true);
             }
-            else if (detailPage == DetailPage.Music)
+            else if (detailPage == DetailPage.Music || detailPage == DetailPage.Shelf)
             {
                 detailPage = DetailPage.Charts;
-                musicPinned = false;
+                musicPinned = shelfPinned = false;
                 UpdateTargetWidth();
             }
         }

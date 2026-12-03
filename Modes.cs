@@ -115,10 +115,15 @@ namespace WinNotch
         void UpdateClickThrough()
         {
             bool ctrl = (Native.GetAsyncKeyState(0x11) & 0x8000) != 0; // VK_CONTROL
-            // The pin always takes clicks, so it can be let go without Ctrl.
+            // The pin and the shelf's tray always take clicks, so they work without Ctrl; and files
+            // dragged in from another app can be dropped on the shelf.
             Point pointer = Cursor.Position;
-            bool overPin = !pinRect.IsEmpty && pinRect.Contains(pointer.X - origin.X, pointer.Y - origin.Y);
-            bool through = AlwaysOpen && !ctrl && !overPin && !dragging && !seeking && !volumeDragging && !cardPressing && !cardDragging;
+            var local = new Point(pointer.X - origin.X, pointer.Y - origin.Y);
+            bool overButton = (!pinRect.IsEmpty && pinRect.Contains(local)) || (!shelfButton.IsEmpty && shelfButton.Contains(local));
+            bool buttonHeld = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0; // VK_LBUTTON
+            bool fileComing = buttonHeld && (notchRect.Contains(pointer) || (dTarget > 0.5 && DetailRect().Contains(pointer)));
+            bool through = AlwaysOpen && !ctrl && !overButton && !fileComing && !dragging && !seeking && !volumeDragging
+                && !cardPressing && !cardDragging && shelfPress < 0;
             if (through == clickThrough || !IsHandleCreated) return;
             clickThrough = through;
             int ex = Native.GetWindowLong(Handle, -20);

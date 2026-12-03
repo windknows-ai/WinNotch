@@ -298,6 +298,7 @@ namespace WinNotch
             LoadVisualizer();
             LoadChartRange();
             LoadLyrics();
+            LoadShelf();
             TwoRows = Settings.Get("twoRows") == bool.TrueString;
             foreach (string name in (Settings.Get("lowerRow") ?? "").Split(','))
             {
@@ -753,7 +754,7 @@ namespace WinNotch
 
         bool WantNotch()
         {
-            if (AlwaysOpen || musicPinned || ActivityVisible) return true;
+            if (AlwaysOpen || musicPinned || shelfPinned || fileDragOver || ActivityVisible) return true;
             if (mode == NotchMode.AlwaysBump) return hovering;
             return !covered || hovering;
         }
@@ -1424,7 +1425,9 @@ namespace WinNotch
 
         // Layout, in DIPs: padding at each end, gap between groups, room around the clock,
         // gap between values inside a group.
-        const float WingPad = 14f, ItemGap = 18f, ClockGap = 28f, ValueGap = 9f, PinSlot = 16f;
+        const float WingPad = 14f, ItemGap = 18f, ClockGap = 28f, ValueGap = 9f;
+        /// Room at each end for the pin (right) and the shelf's tray (left; wider with its count).
+        float PinSlot { get { return shelf.Count > 0 ? 27f : 16f; } }
 
         static readonly Group[] GroupOrder =
             { Group.Cpu, Group.Ram, Group.Gpu, Group.Disk, Group.Fps, Group.Media, Group.Network, Group.Date, Group.Battery };
@@ -1651,8 +1654,9 @@ namespace WinNotch
                 if (Shows(Item.Clock))
                     PutText(DateTime.Now.ToString("HH:mm", English), fontTime, 255, header, center, bottom, 0, true);
                 DrawPin(x0 + w, bottom, header);
+                DrawShelfButton(x0, bottom, header);
             }
-            else pinRect = Rectangle.Empty;
+            else pinRect = shelfButton = Rectangle.Empty;
             // The activity keeps its own width's layout while the shape morphs around it (laid out
             // against the shape, a fading volume bar stretched across the widening notch).
             var drawnActivity = activity ?? fadingActivity;
@@ -1696,7 +1700,8 @@ namespace WinNotch
                 // it's revealed (the copy below clips it to the shape).
                 float fullW = detailWTarget * s, fullX0 = (canvasW - fullW) / 2f;
                 float fullH = (NotchH + DetailHeight) * s, fullRt = NotchTop * s;
-                if (detailPage == DetailPage.Music) DrawMusicView(fullX0, fullW, fullH, fullRt, cards);
+                if (detailPage == DetailPage.Shelf) DrawShelf(fullX0, fullW, fullH, fullRt, cards);
+                else if (detailPage == DetailPage.Music) DrawMusicView(fullX0, fullW, fullH, fullRt, cards);
                 else DrawDetail(fullX0, fullW, fullH, fullRt, cards);
             }
 
@@ -1776,6 +1781,7 @@ namespace WinNotch
             if (seeking) MoveSeek(e.X);
             if (volumeDragging) MoveVolume(e.X);
             OnCardPointerMove(e.Location);
+            OnShelfPointerMove(e.Location);
         }
 
         void OnRelease(MouseEventArgs e)
@@ -1784,6 +1790,7 @@ namespace WinNotch
             if (seeking) EndSeek();
             if (volumeDragging) EndVolume();
             OnCardRelease();
+            OnShelfRelease();
             // A short click (no long press, no drag) on the Media item opens the music view.
             bool click = pressing && !dragging;
             pressing = false;

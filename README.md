@@ -32,6 +32,10 @@ Rest the pointer on it for a moment and it drops open into live charts:
   over the whole row into the music view. **Synced lyrics** (optional, from lrclib.net) scroll
   in the music view, show on the card, and can replace the title in the notch. When the song changes, a popup animates the new cover
   and title in.
+- **File shelf:** drag files or folders onto the notch and drop them to keep them there for
+  later; drag one out again to drop it anywhere, or click it to open it. A small tray at the
+  notch's left edge shows how many it holds. The shelf keeps references, not copies, and
+  survives a restart.
 - **Arrange by dragging:** long-press a group in the open notch and drag it where you want it
   (the clock stays in the middle); long-press a chart card to reorder the cards.
 - **Bars or rings** for usage meters.
@@ -104,6 +108,9 @@ rights needed).
 | Click the Media item's cover or title | Open the music view (it closes when you move away) |
 | Click previous / play-pause / next in the header | Control the player |
 | In the music view | Click the cover to bring the player forward; previous / play / next; drag the progress bar to seek or the volume bar to set the volume; pick another app's cover; click the visualizer for the next style |
+| Drag files onto the notch or the bump | It opens on the shelf; drop them to keep them there |
+| On the shelf | Drag a file out to drop it anywhere (the target copies or moves it); click it to open it; its × (on hover) or Clear takes files off the shelf, never off the disk |
+| Click the tray at the notch's left edge | Open the shelf (it stays until you click the tray again) |
 | Click the pin at the notch's right edge | Hold the notch open as it is now (open, with charts, or with music: the matching always-open mode); click again to go back to your default. It takes clicks even while the rest passes them through |
 | Ctrl+Alt+N | Next mode: your default → Always open → with charts → with music → your default |
 | Ctrl+Alt+M | Show only the music view (or grow the Now Playing card, with the charts open); press again to close it |
@@ -170,7 +177,7 @@ Notes:
 ## Privacy
 
 WinNotch collects nothing. Everything it reads stays on your PC, and it writes only
-`%APPDATA%\WinNotch\settings.ini` (your choices). The one exception is lyrics, off unless you
+`%APPDATA%\WinNotch\settings.ini` (your choices, and the paths of the files on the shelf). The one exception is lyrics, off unless you
 turn them on: then, for each new song, its title, artist, album and length are sent to
 lrclib.net, and what comes back is kept in `%APPDATA%\WinNotch\lyrics`. The visualizer
 analyzes the sound in memory as it plays; nothing is recorded or saved.
@@ -191,6 +198,7 @@ analyzes the sound in memory as it plays; nothing is recorded or saved.
 | `MusicView.cs` | The music view and the Now Playing card: layout, growing over the charts, controls, seeking and volume |
 | `Lyrics.cs` | Synced lyrics: LRCLIB lookup, cache, LRC parsing, scrolling display |
 | `Visualizer.cs` | The visualizer: WASAPI loopback capture, FFT, and its styles |
+| `Shelf.cs` | The file shelf: dropping in, tiles with shell icons, dragging out, opening |
 | `Modes.cs` | The modes and their shortcut, click-through, opacity, the tray icon |
 | `Sensors.cs` | CPU, GPU and disk sensors (NVML, GPU Engine and PhysicalDisk counters), and the ETW frame counter |
 | `Startup.cs` | Launch at login and the global shortcuts |
