@@ -266,7 +266,7 @@ namespace WinNotch
         // Text: GDI ClearType needs an opaque background, so content is drawn onto an opaque
         // black buffer (text with GDI, bars with GDI+), then copied into the notch with full
         // alpha. The notch is solid black there anyway, so the result is identical, only sharp.
-        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont, fontTitle, fontBody, fontSmall;
+        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont;
         float fontScale;
         IntPtr dibBits;
         IntPtr contentDc, contentDib, contentOld, contentBits;
@@ -524,6 +524,7 @@ namespace WinNotch
                 fontTitle = MakeFont(18f, 600, true);
                 fontBody = MakeFont(13.5f, 400);
                 fontSmall = MakeFont(10.5f, 400);
+                pinFont = MakeIconFont(11.5f);
             }
 
         }
@@ -680,10 +681,10 @@ namespace WinNotch
 
         void DeleteFonts()
         {
-            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont, fontTitle, fontBody, fontSmall })
+            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont })
                 if (font != IntPtr.Zero) Native.DeleteObject(font);
             measured.Clear(); // keyed by font handle, which may be reused
-            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = fontTitle = fontBody = fontSmall = IntPtr.Zero;
+            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = fontTitle = fontBody = fontSmall = pinFont = IntPtr.Zero;
         }
 
         IntPtr CreateDib(out IntPtr bits)
@@ -1422,7 +1423,7 @@ namespace WinNotch
 
         // Layout, in DIPs: padding at each end, gap between groups, room around the clock,
         // gap between values inside a group.
-        const float WingPad = 14f, ItemGap = 18f, ClockGap = 28f, ValueGap = 9f;
+        const float WingPad = 14f, ItemGap = 18f, ClockGap = 28f, ValueGap = 9f, PinSlot = 16f;
 
         static readonly Group[] GroupOrder =
             { Group.Cpu, Group.Ram, Group.Gpu, Group.Disk, Group.Fps, Group.Media, Group.Network, Group.Date, Group.Battery };
@@ -1552,7 +1553,8 @@ namespace WinNotch
             float content = Shows(Item.Clock)
                 ? 2 * Math.Max(leftW, rightW) + Measure("00:00", fontTime) + 2 * ClockGap * s
                 : leftW;
-            return 2 * (NotchTop + WingPad) * s + Math.Max(content, RowWidth(bottom));
+            // PinSlot: room for the pin at the right edge (and as much on the left, to stay centered).
+            return 2 * (NotchTop + WingPad + PinSlot) * s + Math.Max(content, RowWidth(bottom));
         }
 
         /// Where each shown group belongs for the target width: the left side from the left
@@ -1647,7 +1649,9 @@ namespace WinNotch
                 }
                 if (Shows(Item.Clock))
                     PutText(DateTime.Now.ToString("HH:mm", English), fontTime, 255, header, center, bottom, 0, true);
+                DrawPin(x0 + w, bottom, header);
             }
+            else pinRect = Rectangle.Empty;
             // The activity keeps its own width's layout while the shape morphs around it (laid out
             // against the shape, a fading volume bar stretched across the widening notch).
             var drawnActivity = activity ?? fadingActivity;
@@ -1745,8 +1749,9 @@ namespace WinNotch
                 if (!OnDetailPress(e.Location) && detailPage == DetailPage.Charts && !musicExpanded) OnCardPress(e.Location);
                 return;
             }
-            if (target < 0.5 || p < 0.9 || activityMix > 0.05 || (!detailOpen && (dTarget > 0.5 || dp > 0.05))) return;
-            if (OnHeaderPress(e.Location)) return; // the Media item's buttons
+            if (target < 0.5 || p < 0.9 || activityMix > 0.05) return;
+            if (OnHeaderPress(e.Location)) return; // the Media item's buttons, the pin (also while the detail moves)
+            if (!detailOpen && (dTarget > 0.5 || dp > 0.05)) return;
             Group g;
             if (!HitGroup(e.Location, out g)) return;
             pressing = true;

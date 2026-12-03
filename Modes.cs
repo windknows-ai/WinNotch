@@ -48,6 +48,48 @@ namespace WinNotch
             if (int.TryParse(Settings.Get("opacity"), out value)) opacity = Math.Max(30, Math.Min(100, value));
         }
 
+        // MARK: The pin
+
+        /// The pin's target on the window (empty while it isn't drawn), for clicks and so it
+        /// stays clickable in the always-open modes.
+        Rectangle pinRect;
+
+        /// A small pin at the right edge of the header: outlined while the notch opens and closes
+        /// on its own, filled while it's held open.
+        void DrawPin(float edge, int bottom, float alpha)
+        {
+            float s = scale;
+            bool held = AlwaysOpen;
+            // In the slot past the content, nearer the notch's edge than the last item.
+            int cx = (int)Math.Round(edge - (NotchTop + 12) * s);
+            PutColored(held ? "\uE840" : "\uE718", pinFont, held ? Color.FromArgb(235, 235, 235) : Color.FromArgb(120, 120, 120), alpha, cx, bottom, 0);
+            int reach = (int)Math.Round(12 * s);
+            pinRect = new Rectangle(cx - reach, 0, 2 * reach, bottom);
+            AddHeaderHit(pinRect, pt => TogglePin());
+        }
+
+        /// Holds the notch open as it is now (open, with charts, with music), the same as the
+        /// mode the shortcut would pick; pressed again, back to your default.
+        void TogglePin()
+        {
+            NotchMode next;
+            if (AlwaysOpen) next = defaultMode;
+            else if (MusicFull) next = NotchMode.AlwaysMusic;
+            else if (dTarget > 0.5 && detailPage == DetailPage.Charts) next = NotchMode.AlwaysDetail;
+            else next = NotchMode.AlwaysNotch;
+            Program.Log("pin: " + mode + " -> " + next);
+            ApplyMode(next);
+            hovering = true; // the pointer is on it: don't fold up underneath it
+        }
+
+        void ApplyMode(NotchMode next)
+        {
+            SetMode(next, true);
+            Evaluate();
+            bool open = next == NotchMode.AlwaysNotch || next == NotchMode.AlwaysDetail || next == NotchMode.AlwaysMusic;
+            ShowMessage("mode", ModeName(next), open ? "hold Ctrl to click it" : null, 1.6);
+        }
+
         /// The shortcut: the next mode in the cycle (your default → always open → with charts →
         /// with music → your default), named briefly in the notch.
         void CycleMode()
@@ -57,10 +99,7 @@ namespace WinNotch
             else if (mode == NotchMode.AlwaysDetail) next = NotchMode.AlwaysMusic;
             else if (mode == NotchMode.AlwaysMusic) next = defaultMode;
             else next = NotchMode.AlwaysNotch;
-            SetMode(next, true);
-            Evaluate();
-            bool open = next == NotchMode.AlwaysNotch || next == NotchMode.AlwaysDetail || next == NotchMode.AlwaysMusic;
-            ShowMessage("mode", ModeName(next), open ? "hold Ctrl to click it" : null, 1.6);
+            ApplyMode(next);
             Program.Log("mode: " + next);
         }
 
@@ -76,7 +115,10 @@ namespace WinNotch
         void UpdateClickThrough()
         {
             bool ctrl = (Native.GetAsyncKeyState(0x11) & 0x8000) != 0; // VK_CONTROL
-            bool through = AlwaysOpen && !ctrl && !dragging && !seeking && !volumeDragging && !cardPressing && !cardDragging;
+            // The pin always takes clicks, so it can be let go without Ctrl.
+            Point pointer = Cursor.Position;
+            bool overPin = !pinRect.IsEmpty && pinRect.Contains(pointer.X - origin.X, pointer.Y - origin.Y);
+            bool through = AlwaysOpen && !ctrl && !overPin && !dragging && !seeking && !volumeDragging && !cardPressing && !cardDragging;
             if (through == clickThrough || !IsHandleCreated) return;
             clickThrough = through;
             int ex = Native.GetWindowLong(Handle, -20);

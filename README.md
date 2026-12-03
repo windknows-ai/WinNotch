@@ -104,6 +104,7 @@ rights needed).
 | Click the Media item's cover or title | Open the music view (it closes when you move away) |
 | Click previous / play-pause / next in the header | Control the player |
 | In the music view | Click the cover to bring the player forward; previous / play / next; drag the progress bar to seek or the volume bar to set the volume; pick another app's cover; click the visualizer for the next style |
+| Click the pin at the notch's right edge | Hold the notch open as it is now (open, with charts, or with music: the matching always-open mode); click again to go back to your default. It takes clicks even while the rest passes them through |
 | Ctrl+Alt+N | Next mode: your default → Always open → with charts → with music → your default |
 | Ctrl+Alt+M | Show only the music view (or grow the Now Playing card, with the charts open); press again to close it |
 | Hold Ctrl (always-open modes) | Use the notch; otherwise clicks pass through it |
