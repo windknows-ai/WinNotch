@@ -71,6 +71,8 @@ Rest the pointer on it for a moment and it drops open into live charts:
 
 ![The music view](docs/now-playing.png)
 
+![The timer, running a Pomodoro](docs/timer.png)
+
 ![A popup in the island below an always-open notch](docs/island.png)
 
 ![Live activities: volume, charging, Bluetooth, Caps Lock, microphone, temperature alert](docs/activities.png)
