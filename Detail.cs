@@ -574,27 +574,20 @@ namespace WinNotch
         {
             if (primary)
             {
-                using (var grid = new Pen(Gray(33, alpha), 1f))
-                {
+                using (var grid = new Pen(Gray(30, alpha), 1f) { DashStyle = DashStyle.Dot })
                     for (int i = 1; i < 4; i++)
                     {
                         float y = (float)Math.Round(r.Y + r.Height * i / 4) + 0.5f;
                         cg.DrawLine(grid, r.X, y, r.Right, y);
                     }
-                    for (int i = 1; i < 6; i++)
-                    {
-                        float x = (float)Math.Round(r.X + r.Width * i / 6) + 0.5f;
-                        cg.DrawLine(grid, x, r.Y, x, r.Bottom);
-                    }
-                }
-                using (var frame = new Pen(Gray(52, alpha), 1f))
-                    cg.DrawRectangle(frame, r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
+                using (var baseline = new Pen(Gray(44, alpha), 1f))
+                    cg.DrawLine(baseline, r.X, r.Bottom - 0.5f, r.Right, r.Bottom - 0.5f);
             }
             if (values == null || values.Length < 2 || max <= 0) return;
 
             float step = (r.Width - 2) / (values.Length - 1);
             var points = new List<PointF>();
-            using (var fill = new SolidBrush(Dim(color, 0.2f * alpha)))
+            using (var fill = new LinearGradientBrush(new RectangleF(r.X, r.Y - 1, r.Width, r.Height + 2), Dim(color, 0.32f * alpha), Dim(color, 0.02f * alpha), 90f))
             using (var pen = new Pen(Dim(color, alpha), Math.Max(1.2f, 1.4f * scale)))
             {
                 pen.LineJoin = LineJoin.Round;

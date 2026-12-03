@@ -190,14 +190,16 @@ namespace WinNotch
             // Previous, play-pause, next: small glyphs, each with a generous target.
             int step = (int)Math.Round(22 * s);
             bool hasTrack = now != null && now.HasTrack;
-            string[] glyphs = { IconPrevious, now != null && now.Playing ? IconPause : IconPlay, IconNext };
+            var kinds = new[] { TransportKind.Previous, now != null && now.Playing ? TransportKind.Pause : TransportKind.Play, TransportKind.Next };
             for (int i = 0; i < 3; i++)
             {
                 int center = x + step / 2;
                 bool enabled = hasTrack && (i == 0 ? now.CanPrevious : i == 2 ? now.CanNext : now.CanPlayPause);
                 if (draw)
                 {
-                    PutColored(glyphs[i], iconFont, enabled ? Color.FromArgb(230, 230, 230) : Color.FromArgb(85, 85, 85), alpha, center, bottom, 0);
+                    // Filled shapes like the music view's, a little smaller for skip than play.
+                    float size = (i == 1 ? 10.5f : 8.5f) * s;
+                    DrawTransport(kinds[i], center, bottom / 2f, size, enabled ? Dim(Color.FromArgb(232, 232, 232), alpha) : Gray(80, alpha));
                     if (enabled)
                     {
                         int which = i;

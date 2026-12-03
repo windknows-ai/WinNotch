@@ -590,7 +590,7 @@ namespace WinNotch
             int rows = Math.Max(2, (int)((r.Height + gap) / (dot + gap)));
             float x0 = r.X + (r.Width - (cols * dot + (cols - 1) * gap)) / 2;
             float y0 = r.Bottom - dot;
-            using (var off = new SolidBrush(Gray(34, alpha)))
+            using (var off = new SolidBrush(Gray(21, alpha)))
             using (var on = new SolidBrush(Color.Black))
                 for (int c = 0; c < cols; c++)
                 {

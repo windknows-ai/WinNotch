@@ -455,7 +455,19 @@ namespace WinNotch
         void Transport(TransportKind kind, float cx, float cy, float size, bool enabled, float alpha, Action action, float reach = 22)
         {
             float s = scale;
-            var color = enabled ? Dim(Color.FromArgb(245, 245, 245), alpha) : Gray(80, alpha);
+            DrawTransport(kind, cx, cy, size, enabled ? Dim(Color.FromArgb(245, 245, 245), alpha) : Gray(80, alpha));
+            if (enabled)
+            {
+                float target = reach * s;
+                AddHit(new RectangleF(cx - target, cy - target, 2 * target, 2 * target), pt => action(),
+                    kind == TransportKind.Previous ? "previous" : kind == TransportKind.Next ? "next" : "playpause");
+            }
+        }
+
+        /// Just the shape (the header's small controls use it too, so both match).
+        void DrawTransport(TransportKind kind, float cx, float cy, float size, Color color)
+        {
+            float s = scale;
             using (var brush = new SolidBrush(color))
             {
                 float h = size, half = h / 2;
@@ -480,12 +492,6 @@ namespace WinNotch
                         FillTriangle(brush, cx + h * 0.02f, cy, h, false);
                         break;
                 }
-            }
-            if (enabled)
-            {
-                float target = reach * s;
-                AddHit(new RectangleF(cx - target, cy - target, 2 * target, 2 * target), pt => action(),
-                    kind == TransportKind.Previous ? "previous" : kind == TransportKind.Next ? "next" : "playpause");
             }
         }
 

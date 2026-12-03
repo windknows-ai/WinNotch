@@ -16,6 +16,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using ComDataObject = System.Runtime.InteropServices.ComTypes.IDataObject;
 
 namespace WinNotch
 {
@@ -25,7 +26,13 @@ namespace WinNotch
         const int ShelfMost = 24;
 
         readonly List<string> shelf = new List<string>();
-        bool shelfPinned, fileDragOver;
+        bool shelfPinned;
+        /// Files are being dragged in: from the first DragEnter until they're dropped, the button
+        /// is let go, or the pointer goes well away. Not just while the window is under the
+        /// pointer: the notch reshapes as the shelf opens (and in the always-open modes it lets
+        /// the pointer through when it isn't over it), and each DragLeave that caused used to end
+        /// the drag, which closed the shelf and opened it again, over and over.
+        bool fileDragOver;
         int shelfPress = -1, shelfHover = -1;
         readonly List<KeyValuePair<int, RectangleF>> tileRects = new List<KeyValuePair<int, RectangleF>>();
         Point shelfPressPoint;
@@ -41,7 +48,7 @@ namespace WinNotch
             AllowDrop = true;
             DragEnter += OnFileDragEnter;
             DragOver += OnFileDragOver;
-            DragLeave += delegate { SetFileDragOver(false); };
+            DragLeave += delegate { DropHelper(h => h.DragLeave()); }; // the drag goes on: see PollFileDrag
             MouseLeave += delegate { if (shelfHover >= 0) { shelfHover = -1; Render(); } };
             DragDrop += OnFileDrop;
         }
@@ -93,12 +100,37 @@ namespace WinNotch
         {
             if (DraggedFiles(e) == null) { e.Effect = DragDropEffects.None; return; }
             e.Effect = DragDropEffects.Copy;
+            var point = new Native.POINT { X = e.X, Y = e.Y };
+            DropHelper(h => h.DragEnter(Handle, (ComDataObject)e.Data, ref point, (int)e.Effect));
             SetFileDragOver(true);
         }
 
         void OnFileDragOver(object sender, DragEventArgs e)
         {
             e.Effect = DraggedFiles(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
+            var point = new Native.POINT { X = e.X, Y = e.Y };
+            DropHelper(h => h.DragOver(ref point, (int)e.Effect));
+        }
+
+        /// From Poll: the drag in ends when the button is let go or the pointer is well away from
+        /// where the notch and its shelf are (or will be, while it reshapes).
+        void PollFileDrag()
+        {
+            if (!fileDragOver) return;
+            bool held = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
+            if (held && FileDragZone().Contains(Cursor.Position)) return;
+            Program.Log("shelf: drag " + (held ? "went away" : "ended"));
+            SetFileDragOver(false);
+        }
+
+        Rectangle FileDragZone()
+        {
+            float s = scale;
+            int margin = (int)Math.Round(28 * s);
+            float w = Math.Max(Math.Max(notchRect.Width, ShelfW * s), detailWTarget * s);
+            float h = (NotchH + Math.Max(ShelfH, DetailHeight)) * s;
+            int cx = notchRect.X + notchRect.Width / 2;
+            return Rectangle.FromLTRB((int)(cx - w / 2) - margin, screen.Y, (int)(cx + w / 2) + margin, screen.Y + (int)h + margin);
         }
 
         void SetFileDragOver(bool over)
@@ -118,6 +150,8 @@ namespace WinNotch
         void OnFileDrop(object sender, DragEventArgs e)
         {
             var files = DraggedFiles(e);
+            var point = new Native.POINT { X = e.X, Y = e.Y };
+            DropHelper(h => h.Drop((ComDataObject)e.Data, ref point, (int)DragDropEffects.Copy));
             SetFileDragOver(false);
             if (files == null) return;
             int added = 0;
@@ -353,6 +387,42 @@ namespace WinNotch
             try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
             catch (Exception e) { Program.Log("shelf: " + e.Message); }
             Render();
+        }
+
+        // MARK: The drag image
+        // Explorer's drag image (the file's icon under the pointer) only shows over windows that
+        // pass the drag on to the shell's drop-target helper; WinForms doesn't.
+
+        IDropTargetHelper dropHelper;
+        bool dropHelperFailed;
+
+        void DropHelper(Action<IDropTargetHelper> call)
+        {
+            if (dropHelperFailed) return;
+            try
+            {
+                if (dropHelper == null)
+                    dropHelper = (IDropTargetHelper)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("4657278A-411B-11D2-839A-00C04FD918D0")));
+            }
+            catch (Exception e)
+            {
+                dropHelperFailed = true; // no helper on this system: don't try again
+                Program.Log("shelf: no drag-image helper (" + e.Message + ")");
+                return;
+            }
+            // A drag from an app that offers no image (only Explorer and the like do) just shows none.
+            try { call(dropHelper); }
+            catch (Exception e) { Program.Log("shelf: no drag image (" + e.Message + ")"); }
+        }
+
+        [ComImport, Guid("4657278B-411B-11D2-839A-00C04FD918D0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IDropTargetHelper
+        {
+            void DragEnter(IntPtr hwnd, ComDataObject data, ref Native.POINT point, int effect);
+            void DragLeave();
+            void DragOver(ref Native.POINT point, int effect);
+            void Drop(ComDataObject data, ref Native.POINT point, int effect);
+            void Show([MarshalAs(UnmanagedType.Bool)] bool show);
         }
 
         // MARK: Icons

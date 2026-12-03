@@ -786,6 +786,7 @@ namespace WinNotch
         {
             double now = Now;
             sensors.Open = target > 0.5;
+            PollFileDrag();
             Native.POINT c;
             Native.GetCursorPos(out c);
 
@@ -861,7 +862,7 @@ namespace WinNotch
                 if (now > 4 && target > 0.5 && dTarget < 0.5) SetDetail(true);
             }
             else if (mode == NotchMode.AlwaysDetail && dTarget < 0.5 && dp < 0.02 && detailPage == DetailPage.Charts && !pendingPage.HasValue) SetDetail(true);
-            else if (mode == NotchMode.AlwaysMusic && dTarget < 0.5 && dp < 0.02 && !pendingPage.HasValue) OpenMusic(true);
+            else if (mode == NotchMode.AlwaysMusic && dTarget < 0.5 && dp < 0.02 && !pendingPage.HasValue && !fileDragOver) OpenMusic(true);
             else if (dTarget > 0.5 && !KeepDetail && (!hovering || target < 0.5)) SetDetail(false);
             if (Program.ForceMusic && now > 1.5 && !musicTestShown)
             {
@@ -1298,7 +1299,9 @@ namespace WinNotch
                 }
                 t1 = Stopwatch.GetTimestamp();
 
-                float content = Clamp01((q - 0.62f) / 0.38f);
+                // The content is laid out at the open size and revealed by the growing shape,
+                // so it can fade in early: an empty black shape halfway open looked unfinished.
+                float content = Smooth(Clamp01((q - 0.3f) / 0.5f));
                 if (content > 0) DrawContent(x0, w, h, rt, rb, content, dq);
                 t2 = Stopwatch.GetTimestamp();
             }
@@ -1408,10 +1411,10 @@ namespace WinNotch
         void DrawShadow(Graphics g, GraphicsPath path, float amount)
         {
             var state = g.Save();
-            g.TranslateTransform(0, 2 * scale);
-            for (int i = 6; i >= 1; i--)
+            g.TranslateTransform(0, 3 * scale);
+            for (int i = 9; i >= 1; i--)
             {
-                using (var pen = new Pen(Color.FromArgb((int)(11 * amount), 0, 0, 0), i * 2.2f * scale))
+                using (var pen = new Pen(Color.FromArgb((int)(4 * amount), 0, 0, 0), i * 2.6f * scale))
                 {
                     pen.LineJoin = LineJoin.Round;
                     g.DrawPath(pen, path);
@@ -1425,7 +1428,7 @@ namespace WinNotch
 
         // Layout, in DIPs: padding at each end, gap between groups, room around the clock,
         // gap between values inside a group.
-        const float WingPad = 14f, ItemGap = 18f, ClockGap = 28f, ValueGap = 9f;
+        const float WingPad = 16f, ItemGap = 21f, ClockGap = 28f, ValueGap = 9f;
         /// Room at each end for the pin (right) and the shelf's tray (left; wider with its count).
         float PinSlot { get { return shelf.Count > 0 ? 27f : 16f; } }
 
@@ -1638,7 +1641,10 @@ namespace WinNotch
             // first half of the switch, the incoming one fades in over the second half, and only
             // once the shape is near its new width. Fading both at once while the width moved
             // drew one over the other (a volume bar across the header's text).
-            float settled = Clamp01(1 - Math.Abs(notchW - notchWTarget) / 24f);
+            // (Only while an activity comes or goes: otherwise the header is laid out at its
+            // target and the reshaping notch just reveals more or less of it.)
+            bool switching = activityMix > 0.001f || fadingActivity != null;
+            float settled = switching ? Clamp01(1 - Math.Abs(notchW - notchWTarget) / 24f) : 1f;
             bool towardActivity = ActivityVisible;
             float header = alpha * Clamp01(1 - 2 * activityMix) * (towardActivity ? 1 : settled);
             float activityAlpha = alpha * Clamp01(2 * activityMix - 1) * (towardActivity ? settled : 1);
@@ -1653,8 +1659,11 @@ namespace WinNotch
                 }
                 if (Shows(Item.Clock))
                     PutText(DateTime.Now.ToString("HH:mm", English), fontTime, 255, header, center, bottom, 0, true);
-                DrawPin(x0 + w, bottom, header);
-                DrawShelfButton(x0, bottom, header);
+                // At the open shape's ends (like the groups, laid out open and revealed by the
+                // shape), not the moving edge: shrinking, they slid over the outer groups.
+                float openW = (notchW + (detailWTarget - headerWTarget) * (float)dp) * s, openX = (canvasW - openW) / 2f;
+                DrawPin(openX + openW, bottom, header);
+                DrawShelfButton(openX, bottom, header);
             }
             else pinRect = shelfButton = Rectangle.Empty;
             // The activity keeps its own width's layout while the shape morphs around it (laid out
@@ -1689,8 +1698,9 @@ namespace WinNotch
                 ClearRowOffset();
             }
 
-            // The cards (or the music view) fade in once the detail is mostly open.
-            float cards = alpha * Clamp01((dq - 0.35f) / 0.65f);
+            // The cards (or the music view) fade in as the detail opens, and out as it closes,
+            // revealed and covered by the shape.
+            float cards = alpha * Smooth(Clamp01((dq - 0.12f) / 0.6f));
             detailHits.Clear(); // what's drawn records its clickable parts
             detailHitNames.Clear();
             visualizerDrawn = false;
@@ -2023,7 +2033,7 @@ namespace WinNotch
 
         int Head(string label, int x, int bottom, float alpha, bool draw)
         {
-            return PutText(label, fontLabel, 140, alpha, x, bottom, -1, draw) + (int)Math.Round(8 * scale);
+            return PutText(label, fontLabel, 125, alpha, x, bottom, -1, draw) + (int)Math.Round(8 * scale);
         }
 
         int Next(int x, ref bool first)
@@ -2058,9 +2068,9 @@ namespace WinNotch
                 int d = (int)Math.Round(15 * s);
                 if (draw)
                 {
-                    float stroke = 2.4f * s;
+                    float stroke = 2.2f * s;
                     var ring = new RectangleF(x + stroke / 2, (bottom - d) / 2f + stroke / 2, d - stroke, d - stroke);
-                    using (var track = new Pen(Gray(55, alpha), stroke))
+                    using (var track = new Pen(Gray(44, alpha), stroke))
                         cg.DrawEllipse(track, ring);
                     if (value > 0.005)
                     {
@@ -2171,13 +2181,9 @@ namespace WinNotch
         int inkRight = int.MinValue;
         void Ink(int right) { if (right > inkRight) inkRight = right; }
 
-        /// The first version's ring colors: green, then yellow from 60%, red from 85%.
-        static Color RingColor(double value)
-        {
-            if (value >= 0.85) return Color.FromArgb(255, 69, 58);
-            if (value >= 0.6) return Color.FromArgb(255, 214, 10);
-            return Color.FromArgb(48, 209, 88);
-        }
+        /// Rings and bars alike: white, amber from 75%, red from 90%. Color only says something
+        /// when it's rare (a row of always-yellow meters at an everyday 65% was just noise).
+        static Color RingColor(double value) { return LevelColor(value); }
 
         /// Text widths, cached: layout measures the same strings (slot samples, labels) every
         /// frame. Cleared when the fonts change, or if it grows large (changing values).
@@ -2224,9 +2230,9 @@ namespace WinNotch
         /// Monochrome meters; color only when it means something.
         static Color LevelColor(double value)
         {
-            if (value >= 0.85) return Color.FromArgb(255, 69, 58);
-            if (value >= 0.6) return Color.FromArgb(255, 196, 0);
-            return Color.FromArgb(235, 235, 235);
+            if (value >= 0.9) return Color.FromArgb(255, 69, 58);
+            if (value >= 0.75) return Color.FromArgb(255, 176, 46);
+            return Color.FromArgb(232, 232, 232);
         }
 
         void Push()
@@ -2495,6 +2501,8 @@ namespace WinNotch
         static float Lerp(float a, float b, float t) { return a + (b - a) * t; }
         static float Clamp(float v, float lo, float hi) { return Math.Max(lo, Math.Min(hi, v)); }
         static float Clamp01(float v) { return Math.Max(0f, Math.Min(1f, v)); }
+        /// Smoothstep: eases a 0..1 fade in and out, so it starts and lands softly.
+        static float Smooth(float t) { return t * t * (3 - 2 * t); }
         static double Clamp01(double v) { return Math.Max(0.0, Math.Min(1.0, v)); }
     }
 

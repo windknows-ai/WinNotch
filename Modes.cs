@@ -122,7 +122,7 @@ namespace WinNotch
             bool overButton = (!pinRect.IsEmpty && pinRect.Contains(local)) || (!shelfButton.IsEmpty && shelfButton.Contains(local));
             bool buttonHeld = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0; // VK_LBUTTON
             bool fileComing = buttonHeld && (notchRect.Contains(pointer) || (dTarget > 0.5 && DetailRect().Contains(pointer)));
-            bool through = AlwaysOpen && !ctrl && !overButton && !fileComing && !dragging && !seeking && !volumeDragging
+            bool through = AlwaysOpen && !ctrl && !overButton && !fileComing && !fileDragOver && !dragging && !seeking && !volumeDragging
                 && !cardPressing && !cardDragging && shelfPress < 0;
             if (through == clickThrough || !IsHandleCreated) return;
             clickThrough = through;
