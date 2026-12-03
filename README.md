@@ -122,7 +122,7 @@ rights needed).
 | Drag files onto the notch or the bump | It opens on the shelf; drop them to keep them there |
 | On the shelf | Drag a file out to drop it anywhere (the target copies or moves it); click it to open it; its × (on hover) or Clear takes files off the shelf, never off the disk |
 | Click the tray at the notch's left edge | Open the shelf (it stays until you click the tray again) |
-| Right-click → Timer… | Open the timer: pick a countdown or Pomodoro, then Start; while it runs, click its ring in the notch to open it again |
+| Right-click → Timer… | Open the timer: pick a countdown or Pomodoro, then Start. It stays until you point at it, then tucks away when you move off; while it runs, click its ring in the notch to open or close it |
 | Click the pin at the notch's right edge | Hold the notch open as it is now (open, with charts, or with music: the matching always-open mode); click again to go back to your default. It takes clicks even while the rest passes them through |
 | Ctrl+Alt+N | Next mode: your default → Always open → with charts → with music → your default |
 | Ctrl+Alt+M | Show only the music view (or grow the Now Playing card, with the charts open); press again to close it |

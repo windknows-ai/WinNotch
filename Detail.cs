@@ -78,6 +78,7 @@ namespace WinNotch
         double dp, dv, dTarget;            // detail spring: 0 closed, 1 open
         float detailWTarget;               // the notch's width with the detail open
         double dwellSince = -1;
+        bool dwellBlocked;                 // a page was just clicked shut: no dwell until the pointer leaves
 
         readonly History cpuHistory = new History(), memHistory = new History(), gpuHistory = new History();
         readonly History downHistory = new History(), upHistory = new History();

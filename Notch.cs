@@ -824,6 +824,9 @@ namespace WinNotch
             if (pressing && !dragging && now - pressTime >= LongPress) BeginDrag();
             CheckCardPress(now);
             bool inside = hot.Contains(c.X, c.Y);
+            if (!TimerOpen) timerVisited = false;
+            else if (inside && hovering) timerVisited = true;
+            if (!inside) dwellBlocked = false;
 
             if (menu.Visible || pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging)
             {
@@ -854,7 +857,7 @@ namespace WinNotch
             // Resting on the open notch for a while opens the detail; leaving closes it.
             SettlePages();
             if (target > 0.5 && inside && !menu.Visible && !pressing && !dragging && dTarget < 0.5 && !AlwaysOpen
-                && detailPage == DetailPage.Charts && !pendingPage.HasValue)
+                && detailPage == DetailPage.Charts && !pendingPage.HasValue && !dwellBlocked)
             {
                 if (dwellSince < 0) dwellSince = now;
                 if (now - dwellSince >= DetailDelay && CardGroups().Count > 0) SetDetail(true);

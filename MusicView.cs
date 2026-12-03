@@ -64,7 +64,9 @@ namespace WinNotch
             get
             {
                 if (detailPage == DetailPage.Shelf) return shelfPinned || fileDragOver;
-                if (detailPage == DetailPage.Timer) return timerPinned;
+                // Opened from the menu, it waits for the pointer; once the pointer has been on
+                // it, it closes when the pointer leaves, like the charts.
+                if (detailPage == DetailPage.Timer) return timerPinned && !timerVisited;
                 if (mode == NotchMode.AlwaysMusic) return true;
                 return detailPage == DetailPage.Music ? musicPinned
                     : mode == NotchMode.AlwaysDetail || (musicExpanded && musicPinned);

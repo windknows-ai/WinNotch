@@ -85,6 +85,7 @@ namespace WinNotch
         void CloseShelf()
         {
             shelfPinned = false;
+            dwellBlocked = true;
             if (ShelfOpen) SetDetail(false);
             Evaluate();
         }

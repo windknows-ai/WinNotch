@@ -29,7 +29,8 @@ namespace WinNotch
         double timerTotal;            // the current phase's length, in seconds
         bool pomodoroBreak;           // in a break (Pomodoro)
         int focusDone;                // focus phases finished since the start
-        bool timerPinned;             // its page was opened on purpose: it stays until closed
+        bool timerPinned;             // its page was opened on purpose (menu, the ring): it waits for the pointer
+        bool timerVisited;            // the pointer has been on the open page: leaving it now closes it
         int timerShownSecond = -1;    // the last second drawn, to redraw once a second
         System.Windows.Forms.Timer timerTick;
 
@@ -195,6 +196,8 @@ namespace WinNotch
         void CloseTimer()
         {
             timerPinned = false;
+            // Still resting on the notch after clicking it shut: don't open the charts on top.
+            dwellBlocked = true;
             if (TimerOpen) SetDetail(false);
             Evaluate();
         }
