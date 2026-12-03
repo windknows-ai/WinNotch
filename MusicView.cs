@@ -353,7 +353,13 @@ namespace WinNotch
             var now = NowPlaying;
             float cover = 34 * s, cx = r.X + pad, cy = r.Y + pad;
             DrawCover(now, cx, cy, cover, 7 * s, alpha);
-            int x = (int)Math.Round(cx + cover + 9 * s), right = (int)Math.Round(r.Right - pad);
+            // Grow button in the top right corner: one short diagonal stroke.
+            float gs = 9 * s, gx = r.Right - pad - gs - 2 * s, gy = cy + 3 * s;
+            using (var pen = new Pen(Gray(150, alpha), Math.Max(1.4f, 1.6f * s)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                cg.DrawLine(pen, gx, gy + gs, gx + gs, gy);
+            AddHit(new RectangleF(gx - 8 * s, gy - 8 * s, gs + 16 * s, gs + 16 * s), pt => ExpandMusic(), "grow");
+
+            int x = (int)Math.Round(cx + cover + 9 * s), right = (int)Math.Round(gx - 8 * s);
             int room = right - x;
             bool hasTrack = now != null && now.HasTrack;
             int titleTop = (int)Math.Round(cy - 2 * s), titleBottom = titleTop + (int)Math.Round(19 * s);

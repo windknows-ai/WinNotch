@@ -8,6 +8,9 @@
 //     temperature, clock, power and fan (and usage, if those counters are missing) from NVML
 //     (nvml.dll, part of the NVIDIA driver). A laptop's GPU sleeps when idle and a query wakes it, so these are only read
 //     while the notch is open; the last values are kept in between.
+//   * Video memory in use, from NVML; disk activity (active time, read and write rates), from
+//     the "PhysicalDisk" counters; the busiest processes (see ProcessMonitor) while the charts
+//     are open.
 //   * Frame rate and 1% low of the foreground app, from the DXGI and D3D9 "present" events in
 //     a real-time ETW session (needs admin or the "Performance Log Users" group).
 //
@@ -25,6 +28,15 @@ namespace WinNotch
     {
         public volatile float CpuTemp = float.NaN, CpuClockMHz = float.NaN, CpuPowerW = float.NaN;
         public volatile float GpuUsage = float.NaN, GpuTemp = float.NaN, GpuClockMHz = float.NaN, GpuPowerW = float.NaN, GpuFan = float.NaN;
+        public volatile float GpuMemUsed = float.NaN, GpuMemTotal = float.NaN; // bytes
+        public volatile float DiskActive = float.NaN, DiskRead = float.NaN, DiskWrite = float.NaN; // 0..1, bytes/s
+        public volatile bool DiskMissing;
+        /// The busiest processes, while TopNeeded (the charts are open).
+        public volatile bool TopNeeded;
+        public volatile ProcessTops Tops;
+        readonly ProcessMonitor processes = new ProcessMonitor();
+        bool diskReady;
+        PerformanceCounter diskIdle, diskRead, diskWrite;
 
         // Known after the first attempt; until then the menu assumes they work.
         public volatile bool CpuTempMissing, CpuClockMissing, CpuPowerMissing, GpuMissing, GpuFanMissing;
@@ -71,6 +83,9 @@ namespace WinNotch
                 {
                     if ((needed & CpuItems) != 0) SampleCpu(needed);
                     if ((needed & GpuItems) != 0 && (Open || GpuAlways)) SampleGpu(needed);
+                    if ((needed & Item.Disk) != 0) SampleDisk();
+                    if (TopNeeded) Tops = processes.Sample(GpuEngines.PerProcess);
+                    else Tops = null;
                 }
                 catch (Exception e) { Program.Log("sensors: " + e.Message); }
                 wake.WaitOne(1000);
@@ -171,6 +186,12 @@ namespace WinNotch
                 GpuClockMHz = Nvml.GetClock(gpu, 0, out value) == 0 ? value : float.NaN;
             if ((needed & Item.GpuPower) != 0)
                 GpuPowerW = Nvml.GetPower(gpu, out value) == 0 ? value / 1000f : float.NaN;
+            Nvml.Memory memory;
+            if (Nvml.GetMemory(gpu, out memory) == 0 && memory.Total > 0)
+            {
+                GpuMemUsed = memory.Used;
+                GpuMemTotal = memory.Total;
+            }
             if ((needed & Item.GpuFan) != 0 && !GpuFanMissing)
             {
                 int result = Nvml.GetFan(gpu, out value);
@@ -179,10 +200,36 @@ namespace WinNotch
             }
         }
 
+        // MARK: Disk
+
+        /// All physical disks: active time (as Task Manager's, 100% minus idle) and transfer rates.
+        void SampleDisk()
+        {
+            if (!diskReady)
+            {
+                diskReady = true;
+                try
+                {
+                    diskIdle = new PerformanceCounter("PhysicalDisk", "% Idle Time", "_Total", true);
+                    diskRead = new PerformanceCounter("PhysicalDisk", "Disk Read Bytes/sec", "_Total", true);
+                    diskWrite = new PerformanceCounter("PhysicalDisk", "Disk Write Bytes/sec", "_Total", true);
+                    diskIdle.NextValue(); diskRead.NextValue(); diskWrite.NextValue();
+                }
+                catch (Exception e) { DiskMissing = true; Program.Log("disk: " + e.Message); }
+                return; // rate counters need a second sample
+            }
+            if (DiskMissing) return;
+            DiskActive = Math.Max(0, Math.Min(1, 1 - diskIdle.NextValue() / 100f));
+            DiskRead = diskRead.NextValue();
+            DiskWrite = diskWrite.NextValue();
+        }
+
         static class Nvml
         {
             [StructLayout(LayoutKind.Sequential)]
             public struct Utilization { public uint Gpu, Memory; }
+            [StructLayout(LayoutKind.Sequential)]
+            public struct Memory { public ulong Total, Free, Used; }
 
             [DllImport("nvml.dll", EntryPoint = "nvmlInit_v2")] public static extern int Init();
             [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetCount_v2")] public static extern int GetCount(out uint count);
@@ -192,6 +239,7 @@ namespace WinNotch
             [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetClockInfo")] public static extern int GetClock(IntPtr device, int type, out uint mhz);
             [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetPowerUsage")] public static extern int GetPower(IntPtr device, out uint milliwatts);
             [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetFanSpeed")] public static extern int GetFan(IntPtr device, out uint percent);
+            [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetMemoryInfo")] public static extern int GetMemory(IntPtr device, out Memory memory);
         }
     }
 
@@ -205,6 +253,9 @@ namespace WinNotch
         static bool tried;
         static long lastCollect;
         static string luid; // "luid_0x00000000_0x0000F0A2", as in the counters' instance names
+        /// Each process's GPU use (0..1, its busiest engine, as Task Manager's GPU column), from
+        /// the last Usage call.
+        public static volatile System.Collections.Generic.Dictionary<int, float> PerProcess;
 
         /// 0..1, or NaN if the counters aren't available. Call about once a second.
         public static float Usage()
@@ -241,6 +292,7 @@ namespace WinNotch
             {
                 if (Pdh.PdhGetFormattedCounterArray(counter, Pdh.FormatDouble, ref size, out count, buffer) != 0) return float.NaN;
                 var engines = new System.Collections.Generic.Dictionary<string, double>();
+                var perProcess = new System.Collections.Generic.Dictionary<int, float>();
                 int itemSize = IntPtr.Size + 16; // name pointer; status (+ padding); double
                 for (int i = 0; i < count; i++)
                 {
@@ -254,7 +306,17 @@ namespace WinNotch
                     double sum;
                     engines.TryGetValue(engine, out sum);
                     engines[engine] = sum + value;
+                    // "pid_1234_luid_...": this process's share of this engine.
+                    int pid;
+                    int pidEnd = name.IndexOf('_', 4);
+                    if (name.StartsWith("pid_", StringComparison.Ordinal) && pidEnd > 4 && int.TryParse(name.Substring(4, pidEnd - 4), out pid))
+                    {
+                        float shown;
+                        perProcess.TryGetValue(pid, out shown);
+                        perProcess[pid] = Math.Max(shown, (float)Math.Min(1, value / 100));
+                    }
                 }
+                PerProcess = perProcess;
                 double busiest = 0;
                 foreach (var pair in engines) busiest = Math.Max(busiest, pair.Value);
                 return (float)Math.Min(1, busiest / 100);

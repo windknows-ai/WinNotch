@@ -13,17 +13,22 @@ Rest the pointer on it for a moment and it drops open into live charts:
 
 - **Bump, notch, detail.** Normally just a small ledge on the screen edge. Push the pointer
   against it and it springs open; keep it there for 2.5 s and it opens into cards with a
-  Task Manager-style chart of the last minute for each reading.
+  Task Manager-style chart for each reading, over the last 1, 5 or 15 minutes (click a chart to
+  switch). The CPU, memory and GPU cards list their three busiest processes (a click opens Task
+  Manager); the GPU card shows video memory in use; the network chart draws download above and
+  upload below the line, each with its peak marked.
 - **Your choice of readings:** CPU usage, temperature, clock and power; memory; GPU usage
-  (measured the way Task Manager does); NVIDIA GPU temperature, clock, power and fan; frame rate and 1% low of the app in front; network
-  speed; clock, date and battery.
+  (measured the way Task Manager does); NVIDIA GPU temperature, clock, power, fan and video
+  memory; disk activity; frame rate and 1% low of the app in front; network speed; clock, date
+  and battery.
 - **Now Playing** for any app in Windows' media controls (Spotify, QQ Music, NetEase, a video
   in the browser): cover, scrolling title, previous / play-pause / next and level bars that move
   with the sound. Click the cover or title for the **music view**, a page of its own: a large
   cover, title, artist and album, progress (drag to seek where the player allows it), large
   controls, a volume bar, the other apps' covers when several have media, and a **visualizer**
   of what's playing (bars, mirrored bars, a wave, LED dots or an oscilloscope line; click it for
-  the next style). With the charts open, Now Playing is a card among them; click it and it grows
+  the next style). With the charts open, Now Playing is a card among them; click it (or the
+  small stroke in its corner) and it grows
   over the whole row into the music view. When the song changes, a popup animates the new cover
   and title in.
 - **Arrange by dragging:** long-press a group in the open notch and drag it where you want it
@@ -88,7 +93,9 @@ rights needed).
 | --- | --- |
 | Push the pointer against the bump | The notch opens; move away and it tucks back |
 | Keep the pointer on the open notch for 2.5 s | The detail view opens with charts (and a Now Playing card) |
-| Click the Now Playing card | It grows over the charts into the music view; the grid button in its corner shrinks it back |
+| Click a chart | All charts switch between the last 1, 5 and 15 minutes |
+| Click a card's process list | Open Task Manager |
+| Click the Now Playing card (or the stroke in its corner) | It grows over the charts into the music view; the grid button in its corner shrinks it back |
 | Long-press a group, then drag | Move it; drop it anywhere, including across the clock |
 | Long-press a chart card, then drag | Reorder the cards |
 | Right-click the notch, the bump or the tray icon | Mode, Show, Display, Launch at login, Settings, Quit |
@@ -117,9 +124,11 @@ greyed out with the reason.
 | --- | --- | --- |
 | CPU | Usage, temperature, clock speed, power | System times; performance counters (Thermal Zone, Processor Information, Energy Meter) |
 | Memory | Usage | `GlobalMemoryStatusEx` |
-| GPU | Usage, temperature, clock speed, power, fan speed | Usage: the "GPU Engine" performance counters of the NVIDIA adapter, busiest engine (as Task Manager), else NVML. The rest: NVML. While the notch is open or background GPU monitoring is enabled |
+| Disk | Active time, read and write rates | The "PhysicalDisk" performance counters, all disks |
+| GPU | Usage, temperature, clock speed, power, fan speed (and video memory on its card) | Usage: the "GPU Engine" performance counters of the NVIDIA adapter, busiest engine (as Task Manager), else NVML. The rest: NVML. While the notch is open or background GPU monitoring is enabled |
 | Frame rate | FPS, 1% low | DXGI and D3D9 present events of the app in front (or the child process that draws for it, as browsers do) |
 | Network | Download and upload speed | Wi-Fi and Ethernet adapters |
+| Busiest processes (charts) | CPU, memory (private working set) and GPU per app | `NtQuerySystemInformation`, once a second while the charts are open; GPU from the "GPU Engine" counters; processes with the same name are added up |
 | Now Playing | Cover, title, level bars, visualizer | Windows' media sessions (System Media Transport Controls); levels from the output's Core Audio peak meter; the visualizer from a WASAPI loopback capture of the default output (FFT into 64 bands) |
 | | Clock, date, battery | |
 
@@ -162,7 +171,8 @@ analyzes the sound in memory as it plays; nothing is recorded or saved.
 | File | What's in it |
 | --- | --- |
 | `Notch.cs` | Program entry, the notch window: shape, animation, layout, header, dragging, menu |
-| `Detail.cs` | The detail view: history, cards and charts |
+| `Detail.cs` | The detail view: 15 minutes of history, cards, charts and their ranges |
+| `Processes.cs` | The busiest processes for the CPU, memory and GPU cards |
 | `Activities.cs` | The live-activity framework: queue, priorities, crossfade, tint, the island |
 | `LiveActivities.cs` | The activities themselves (volume, charger, Bluetooth, alerts...) and their drawing |
 | `Audio.cs` | Core Audio: output volume and mute, input mute, default-device changes |
@@ -172,7 +182,7 @@ analyzes the sound in memory as it plays; nothing is recorded or saved.
 | `MusicView.cs` | The music view and the Now Playing card: layout, growing over the charts, controls, seeking and volume |
 | `Visualizer.cs` | The visualizer: WASAPI loopback capture, FFT, and its styles |
 | `Modes.cs` | The modes and their shortcut, click-through, opacity, the tray icon |
-| `Sensors.cs` | CPU and GPU sensors (NVML, GPU Engine counters), and the ETW frame counter |
+| `Sensors.cs` | CPU, GPU and disk sensors (NVML, GPU Engine and PhysicalDisk counters), and the ETW frame counter |
 | `Startup.cs` | Launch at login and the global shortcuts |
 | `SettingsWindow.cs` | The settings window |
 | `build.ps1` | Builds `WinNotch.exe` with the system C# compiler |

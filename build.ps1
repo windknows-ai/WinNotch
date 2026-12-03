@@ -15,7 +15,7 @@ if ($Action -eq "run") {
     Start-Sleep -Milliseconds 300
 }
 
-$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Media.cs", "NowPlaying.cs", "MusicView.cs", "Visualizer.cs", "Startup.cs", "Modes.cs", "SettingsWindow.cs" |
+$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Media.cs", "NowPlaying.cs", "MusicView.cs", "Visualizer.cs", "Processes.cs", "Startup.cs", "Modes.cs", "SettingsWindow.cs" |
     ForEach-Object { Join-Path $here $_ }
 
 # x64: the ETW frame counter lays out native structs for 64-bit.

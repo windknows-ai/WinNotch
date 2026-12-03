@@ -127,11 +127,12 @@ namespace WinNotch
         Gpu = 1 << 9, GpuTemp = 1 << 10, GpuClock = 1 << 11, GpuPower = 1 << 12, GpuFan = 1 << 13,
         Fps = 1 << 14, FpsLow = 1 << 15,
         Media = 1 << 16,
+        Disk = 1 << 17,
     }
 
     /// Items drawn together under one label, in reading order left to right. The clock sits
     /// between them, at the split that balances the two sides.
-    enum Group { Cpu, Ram, Gpu, Fps, Network, Date, Battery, Media }
+    enum Group { Cpu, Ram, Gpu, Fps, Network, Date, Battery, Media, Disk }
 
     /// key=value lines in %APPDATA%\WinNotch\settings.ini. Only what the user picked is stored.
     static class Settings
@@ -295,6 +296,7 @@ namespace WinNotch
             LoadModeSettings();
             LoadCardOrder();
             LoadVisualizer();
+            LoadChartRange();
             TwoRows = Settings.Get("twoRows") == bool.TrueString;
             foreach (string name in (Settings.Get("lowerRow") ?? "").Split(','))
             {
@@ -1421,7 +1423,7 @@ namespace WinNotch
         const float WingPad = 14f, ItemGap = 18f, ClockGap = 28f, ValueGap = 9f;
 
         static readonly Group[] GroupOrder =
-            { Group.Cpu, Group.Ram, Group.Gpu, Group.Fps, Group.Media, Group.Network, Group.Date, Group.Battery };
+            { Group.Cpu, Group.Ram, Group.Gpu, Group.Disk, Group.Fps, Group.Media, Group.Network, Group.Date, Group.Battery };
 
         static Item ItemsOf(Group group)
         {
@@ -1432,6 +1434,7 @@ namespace WinNotch
                 case Group.Gpu: return Item.Gpu | Item.GpuTemp | Item.GpuClock | Item.GpuPower | Item.GpuFan;
                 case Group.Fps: return Item.Fps | Item.FpsLow;
                 case Group.Network: return Item.Network;
+                case Group.Disk: return Item.Disk;
                 case Group.Date: return Item.Date;
                 case Group.Media: return Item.Media;
                 default: return Item.Battery;
@@ -1954,6 +1957,11 @@ namespace WinNotch
                     x = Meter(x, bottom, mem, alpha, draw);
                     return Slot(Percent(mem), "88%", x, bottom, alpha, draw);
 
+                case Group.Disk:
+                    x = Head("DISK", x, bottom, alpha, draw);
+                    x = Meter(x, bottom, Nan0(sensors.DiskActive), alpha, draw);
+                    return Slot(Percent(sensors.DiskActive), "88%", x, bottom, alpha, draw);
+
                 case Group.Gpu:
                     x = Head("GPU", x, bottom, alpha, draw);
                     if (Shows(Item.Gpu)) { x = Next(x, ref first); x = Meter(x, bottom, Nan0(sensors.GpuUsage), alpha, draw); x = Slot(Percent(sensors.GpuUsage), "88%", x, bottom, alpha, draw); }
@@ -2254,6 +2262,7 @@ namespace WinNotch
             AddShowItem(showMenu, Item.Media, "Now playing");
             AddShowItem(showMenu, Item.Ram, "RAM");
             AddShowItem(showMenu, Item.Network, "Network speed");
+            AddShowItem(showMenu, Item.Disk, "Disk activity");
             AddShowItem(showMenu, Item.Clock, "Clock");
             AddShowItem(showMenu, Item.Date, "Date");
             AddShowItem(showMenu, Item.Battery, "Battery");
@@ -2357,6 +2366,7 @@ namespace WinNotch
                 case Item.Fps:
                 case Item.FpsLow: return frames.Error;
                 case Item.Battery: return battery < 0 ? "No battery found" : null;
+                case Item.Disk: return sensors.DiskMissing ? "Disk counters not available" : null;
                 default: return null;
             }
         }

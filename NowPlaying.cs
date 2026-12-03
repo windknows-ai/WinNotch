@@ -117,7 +117,11 @@ namespace WinNotch
             if (!headerShows && !musicShows && !cardShows && !songShows) return false;
             bool playing = now != null && now.Playing;
             bool scrolling = headerShows && marqueeText != null && Measure(marqueeText, fontValue) > MediaTitleW * scale;
-            return playing || scrolling || seeking || volumeDragging || LevelsMoving() || VisualizerMoving() || Now < visNameUntil;
+            // The Now Playing card without a visualizer only changes once a second (its progress),
+            // and the charts redraw that often anyway: no frames needed for it.
+            bool moving = headerShows || musicShows || songShows || (cardShows && visualizer != VisualizerStyle.Off);
+            return (playing && moving) || scrolling || seeking || volumeDragging || (headerShows && LevelsMoving())
+                || VisualizerMoving() || Now < visNameUntil;
         }
 
         bool LevelsMoving()

@@ -52,7 +52,7 @@ namespace WinNotch
             BackColor = Back;
             ForeColor = Color.White;
             Font = new Font("Segoe UI", 9.75f);
-            ClientSize = new Size(S(640), S(560));
+            ClientSize = new Size(S(640), S(590));
             KeyPreview = true;
 
             var sidebar = new Panel { Dock = DockStyle.Left, Width = S(160), BackColor = Side };
@@ -310,8 +310,8 @@ namespace WinNotch
             ly = Group(page, "GPU", left, ly, new[] { Item.Gpu, Item.GpuTemp, Item.GpuClock, Item.GpuPower, Item.GpuFan },
                 new[] { "Usage", "Temperature", "Clock speed", "Power", "Fan speed" });
             ry = Group(page, "Frame rate", right, ry, new[] { Item.Fps, Item.FpsLow }, new[] { "FPS", "1% low" });
-            ry = Group(page, "Other", right, ry, new[] { Item.Media, Item.Network, Item.Clock, Item.Date, Item.Battery },
-                new[] { "Now playing", "Network speed", "Clock", "Date", "Battery" });
+            ry = Group(page, "Other", right, ry, new[] { Item.Media, Item.Network, Item.Disk, Item.Clock, Item.Date, Item.Battery },
+                new[] { "Now playing", "Network speed", "Disk activity", "Clock", "Date", "Battery" });
 
             var meters = Label(page, "METERS", right, ry);
             meters.ForeColor = Muted;
