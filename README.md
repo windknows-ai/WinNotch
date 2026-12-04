@@ -59,7 +59,7 @@ Rest the pointer on it for a moment and it drops open into live charts:
   In the always-open modes clicks pass through the notch to what's behind it (hold Ctrl to use
   it), and popups come out in a small island below the notch instead of replacing it. Pointing
   at the notch there says "Hold Ctrl" in that island and brings out a slim opacity slider beside
-  it (drag it with Ctrl held); with the charts or music held open, the notch also fades to 40%
+  it (it works without Ctrl); with the charts or music held open, the notch also fades to 40%
   while the pointer is on it, so you can see what it covers.
 - **Three global shortcuts:** Ctrl+Alt+N cycles the modes; Ctrl+Alt+M shows only the music
   view; Ctrl+Alt+T opens the quick terminal. If another app already has one of them (and you
@@ -134,7 +134,7 @@ rights needed).
 | Ctrl+Alt+N | Next mode: your default → Always open → with charts → with music → your default |
 | Ctrl+Alt+M | Show only the music view (or grow the Now Playing card, with the charts open); press again to close it |
 | Ctrl+Alt+T | Open the quick terminal; press again or Esc to hide it. Up/Down for history, Ctrl+L clears, Ctrl+C stops what's running |
-| Hold Ctrl (always-open modes) | Use the notch; otherwise clicks pass through it. Pointed at, the notch shows an opacity slider beside it: drag it with Ctrl held |
+| Hold Ctrl (always-open modes) | Use the notch; otherwise clicks pass through it. Pointed at, the notch shows an opacity slider beside it, which works without Ctrl |
 
 **Modes** (right-click menu or Settings → General):
 

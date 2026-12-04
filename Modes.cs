@@ -8,8 +8,8 @@
 // Ctrl+Alt+N cycles: your default (Default or Auto) → Always open → Always open with charts →
 // back. In the always-open modes the notch is click-through, so it never blocks what's behind
 // it; hold Ctrl to use it. Pointed at, it says so below itself, a slim opacity slider floats
-// out beside it (drag it with Ctrl held), and held open with charts (or music) it fades to 40%
-// so what's under it shows through. The tray icon has the same menu, so settings stay reachable.
+// out beside it (that one works without Ctrl), and held open with charts (or music) it fades
+// to 40% so what's under it shows through. The tray icon has the same menu, so settings stay reachable.
 
 using System;
 using System.Drawing;
@@ -249,7 +249,7 @@ namespace WinNotch
             g.TextRenderingHint = smoothing;
         }
 
-        /// A press on the slider (Ctrl held: the window takes clicks only then) sets the opacity
+        /// A press on the slider (it takes clicks without Ctrl, like the pin) sets the opacity
         /// and keeps following the pointer until released.
         bool OnBarPress(Point point)
         {
@@ -293,11 +293,12 @@ namespace WinNotch
         void UpdateClickThrough()
         {
             bool ctrl = (Native.GetAsyncKeyState(0x11) & 0x8000) != 0; // VK_CONTROL
-            // The pin and the shelf's tray always take clicks, so they work without Ctrl; and files
-            // dragged in from another app can be dropped on the shelf.
+            // The pin, the shelf's tray and the opacity slider always take clicks, so they work
+            // without Ctrl; and files dragged in from another app can be dropped on the shelf.
             Point pointer = Cursor.Position;
             var local = new Point(pointer.X - origin.X, pointer.Y - origin.Y);
-            bool overButton = (!pinRect.IsEmpty && pinRect.Contains(local)) || (!shelfButton.IsEmpty && shelfButton.Contains(local));
+            bool overButton = (!pinRect.IsEmpty && pinRect.Contains(local)) || (!shelfButton.IsEmpty && shelfButton.Contains(local))
+                || (barMix > 0.9f && !barRect.IsEmpty && RectangleF.Inflate(barRect, 4 * scale, 4 * scale).Contains(local));
             bool buttonHeld = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0; // VK_LBUTTON
             bool fileComing = buttonHeld && (notchRect.Contains(pointer) || (dTarget > 0.5 && DetailRect().Contains(pointer)));
             bool through = AlwaysOpen && !ctrl && !overButton && !fileComing && !fileDragOver && !dragging && !seeking && !volumeDragging && !barDragging
