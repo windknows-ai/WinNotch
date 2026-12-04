@@ -46,7 +46,7 @@ namespace WinNotch
         /// --detail: open the detail view a few seconds after launch and keep it open (testing).
         public static bool ForceDetail;
         /// --activity-test [name]: show a sample live activity a few seconds after launch
-        /// (volume, muted, brightness, charging, unplugged, bluetooth, caps, mic, hot, battery).
+        /// (volume, muted, brightness, charging, unplugged, bluetooth, caps, mic, battery).
         public static string ActivityTest;
         /// --settings [content]: open the settings window at launch, on that page.
         public static string OpenSettingsPage;

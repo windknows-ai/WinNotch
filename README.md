@@ -43,7 +43,8 @@ Rest the pointer on it for a moment and it drops open into live charts:
   same keys, Esc or clicking elsewhere hide it. One session lasts while WinNotch runs, so the
   folder you're in and your variables are still there next time. Ordinary commands and scripts
   work; programs that need a real console (claude, vim, ssh, python or node on their own) open
-  in a Windows Terminal window in the same folder. Typing while a command runs answers it.
+  in a Windows Terminal window in the same folder (a PowerShell window where Windows Terminal
+  isn't installed). Typing while a command runs answers it.
 - **Notifications to your phone** (optional): the pop-ups Windows shows at the bottom right are
   passed on through ntfy (Android, iPhone), Bark (iPhone) or a webhook of your own; by default
   only while you're away (locked, or no input for 5 minutes). [How to set it up](#notifications-to-your-phone).
@@ -52,8 +53,7 @@ Rest the pointer on it for a moment and it drops open into live charts:
 - **Bars or rings** for usage meters.
 - **Live activities:** the notch pops up on its own for a moment when the volume or
   brightness changes, the song changes, the charger is plugged in or out, a Bluetooth device
-  connects, Caps Lock or the microphone mute is switched, and when the CPU or GPU runs hot or the
-  battery runs low.
+  connects, Caps Lock or the microphone mute is switched, and when the battery runs low.
 - **Five modes:** opens when pointed at (default); Auto; always open; always open with charts;
   always open with music.
   In the always-open modes clicks pass through the notch to what's behind it (hold Ctrl to use
@@ -79,7 +79,7 @@ Rest the pointer on it for a moment and it drops open into live charts:
 
 ![A popup in the island below an always-open notch](docs/island.png)
 
-![Live activities: volume, charging, Bluetooth, Caps Lock, microphone, temperature alert](docs/activities.png)
+![Live activities: volume, charging, Bluetooth, Caps Lock, microphone, low battery](docs/activities.png)
 
 ## Requirements
 
@@ -91,10 +91,11 @@ Rest the pointer on it for a moment and it drops open into live charts:
 
 ## Build and run
 
-WinNotch is built with the C# compiler that ships with Windows:
+WinNotch is built with the C# compiler that ships with Windows. Get the code with Git, or
+without it: **Code → Download ZIP** on GitHub, then extract it. In PowerShell, in that folder:
 
 ```powershell
-git clone https://github.com/<you>/WinNotch.git
+git clone https://github.com/<you>/WinNotch.git   # or extract the ZIP instead
 cd WinNotch
 .\build.ps1 run
 ```
@@ -173,10 +174,10 @@ greyed out with the reason.
 | Bluetooth | Device name, and its battery when Windows knows it | A WinRT device watcher over paired devices |
 | Caps Lock | On or off | Keyboard state |
 | Microphone | Muted or on | Core Audio mute notifications of the default input |
-| Alerts | The notch (or the island) pulses red (amber for battery) | CPU temperature (default 95°C), GPU temperature (87°C), battery (20%) |
+| Low battery | The notch (or the island) pulses amber, then red when it's nearly empty | Battery below a limit (default 20%), on battery power |
 
 Volume, brightness, Caps Lock and the microphone show right away or not at all; the others wait
-their turn if something else is on screen. A temperature alert doesn't repeat within 10 minutes.
+their turn if something else is on screen.
 Windows' own volume popup still appears: Windows offers no way to turn it off. While the music
 view is open, volume changes show on its own volume bar instead of a popup.
 
@@ -293,7 +294,7 @@ Windows account (DPAPI).
 | `--music` | Open the music view shortly after launch (as Ctrl+Alt+M does) |
 | `--timer` | Open the timer shortly after launch and start it |
 | `--media-demo` | Use made-up players instead of the real ones (for screenshots) |
-| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `hot`, `battery`, `song`, `timer`. With `--debug`, every frame's shape is logged |
+| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `battery`, `song`, `timer`. With `--debug`, every frame's shape is logged |
 | `--snapshot file.png` | Save just the notch (transparent background) once it settles, then exit |
 | `--demo` | Flip between bump and notch a few times |
 | `--debug` | Write `WinNotch.log` next to the exe |

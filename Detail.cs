@@ -274,7 +274,7 @@ namespace WinNotch
             StartAnimation();
         }
 
-        /// Read the displayed items, plus the data needed by the charts and alerts.
+        /// Read the displayed items, plus the data needed by the charts.
         void UpdateSensorNeeds()
         {
             var needed = shown;
@@ -285,11 +285,8 @@ namespace WinNotch
                 needed |= Item.Gpu; // The GPU chart tracks utilization even if the header only shows temperature.
                 if (dTarget > 0.5 || gpuBackground) needed |= Item.GpuTemp | Item.GpuClock | Item.GpuPower;
             }
-            bool alerts = (live & LiveKind.Alerts) != 0;
-            if (alerts) needed |= Item.CpuTemp;
-            if (alerts && gpuBackground) needed |= Item.GpuTemp;
             sensors.Needed = (int)needed;
-            sensors.GpuAlways = gpuBackground && (gpuShown || alerts);
+            sensors.GpuAlways = gpuBackground && gpuShown;
             // The busiest processes, while the charts with a process list are open.
             sensors.TopNeeded = dTarget > 0.5 && detailPage == DetailPage.Charts
                 && (Shows(Group.Cpu) || Shows(Group.Ram) || Shows(Group.Gpu));

@@ -559,7 +559,7 @@ namespace WinNotch
 // MARK: Activities
 
         readonly List<KeyValuePair<LiveKind, CheckBox>> liveBoxes = new List<KeyValuePair<LiveKind, CheckBox>>();
-        NumericUpDown cpuLimit, gpuLimit, batteryLimit;
+        NumericUpDown batteryLimit;
         CheckBox gpuBackgroundBox;
 
         void BuildActivities(Panel page)
@@ -587,18 +587,18 @@ namespace WinNotch
             }
             y += S(14);
 
-            var alerts = Check(page, "Alerts", S(24), y);
+            var alerts = Check(page, "Low battery", S(24), y);
             alerts.Font = new Font("Segoe UI Semibold", 9.75f);
             alerts.CheckedChanged += delegate { if (!loading) notch.SetLive(LiveKind.Alerts, alerts.Checked); UpdateAlertFields(); };
             liveBoxes.Add(new KeyValuePair<LiveKind, CheckBox>(LiveKind.Alerts, alerts));
             y += S(30);
-            cpuLimit = LimitRow(page, "CPU hotter than", "°C", 60, 105, ref y);
-            gpuLimit = LimitRow(page, "GPU hotter than", "°C", 50, 100, ref y);
             batteryLimit = LimitRow(page, "Battery below", "%", 5, 50, ref y);
-            gpuBackgroundBox = Check(page, "Watch the GPU in the background", S(44), y);
+            y += S(10);
+            gpuBackgroundBox = Check(page, "Watch the GPU in the background", S(24), y);
+            gpuBackgroundBox.Font = new Font("Segoe UI Semibold", 9.75f);
             gpuBackgroundBox.CheckedChanged += delegate { SaveAlerts(); };
-            y += S(26);
-            var gpuNote = Label(page, "Records the GPU chart while the notch is closed. This can keep a laptop's GPU awake.", S(64), y);
+            y += S(28);
+            var gpuNote = Label(page, "Records the GPU chart while the notch is closed. This can keep a laptop's GPU awake.", S(44), y);
             gpuNote.ForeColor = Muted;
         }
 
@@ -625,13 +625,13 @@ namespace WinNotch
         void SaveAlerts()
         {
             if (loading) return;
-            notch.SetAlerts((int)cpuLimit.Value, (int)gpuLimit.Value, (int)batteryLimit.Value, gpuBackgroundBox.Checked);
+            notch.SetAlerts((int)batteryLimit.Value, gpuBackgroundBox.Checked);
         }
 
         void UpdateAlertFields()
         {
             bool on = (notch.Live & LiveKind.Alerts) != 0;
-            cpuLimit.Enabled = gpuLimit.Enabled = batteryLimit.Enabled = on;
+            batteryLimit.Enabled = on;
         }
 
         // MARK: Reading the notch's state
@@ -686,8 +686,6 @@ namespace WinNotch
                 resetButton.Enabled = notch.Arranged;
 
                 foreach (var pair in liveBoxes) pair.Value.Checked = (notch.Live & pair.Key) != 0;
-                cpuLimit.Value = Math.Max(cpuLimit.Minimum, Math.Min(cpuLimit.Maximum, notch.AlertCpu));
-                gpuLimit.Value = Math.Max(gpuLimit.Minimum, Math.Min(gpuLimit.Maximum, notch.AlertGpu));
                 batteryLimit.Value = Math.Max(batteryLimit.Minimum, Math.Min(batteryLimit.Maximum, notch.AlertBattery));
                 gpuBackgroundBox.Checked = notch.GpuBackground;
                 UpdateAlertFields();
