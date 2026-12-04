@@ -36,9 +36,13 @@ Rest the pointer on it for a moment and it drops open into live charts:
   later; drag one out again to drop it anywhere, or click it to open it. A small tray at the
   notch's left edge shows how many it holds. The shelf keeps references, not copies, and
   survives a restart.
-- **Timer and Pomodoro:** a countdown (5, 10, 15, 30 or 60 minutes) or Pomodoro rounds (25
-  minutes of focus, 5 of break, a long break every fourth). While it runs, its ring and time sit
-  at the left of the notch; when it's up, a chime plays and the notch pops up to say so.
+- **Timer, Pomodoro and stopwatch:** a countdown (5, 10, 15, 30 or 60 minutes, or any length up
+  to three hours: turn the dial, a minute a tick, by dragging round it or with the mouse wheel),
+  Pomodoro rounds (25 minutes of focus, 5 of break, a long break every fourth) or a stopwatch
+  whose laps list under it, the page growing to show several (scroll for the rest). One runs
+  at a time: while it does, the other choices step aside, so a running timer can't be cut short
+  by a stray click. Its ring and time sit at the left of the notch; when a countdown is up, a
+  chime plays and the notch pops up to say so.
 - **Quick terminal:** Ctrl+Alt+T drops a small dark PowerShell terminal under the notch; the
   same keys, Esc or clicking elsewhere hide it. One session lasts while WinNotch runs, so the
   folder you're in and your variables are still there next time. Ordinary commands and scripts
@@ -75,7 +79,7 @@ Rest the pointer on it for a moment and it drops open into live charts:
 
 ![The music view](docs/now-playing.png)
 
-![The timer, running a Pomodoro](docs/timer.png)
+![The timer, running a Pomodoro on its dial](docs/timer.png)
 
 ![A popup in the island below an always-open notch](docs/island.png)
 
@@ -129,7 +133,7 @@ rights needed).
 | Drag files onto the notch or the bump | It opens on the shelf; drop them to keep them there |
 | On the shelf | Drag a file out to drop it anywhere (the target copies or moves it); click it to open it; its × (on hover) or Clear takes files off the shelf, never off the disk |
 | Click the tray at the notch's left edge | Open the shelf (it stays until you click the tray again) |
-| Right-click → Timer… | Open the timer: pick a countdown or Pomodoro, then Start. It stays until you point at it, then tucks away when you move off; while it runs, click its ring in the notch to open or close it |
+| Right-click → Timer… | Open the timer: pick a countdown, Pomodoro or the stopwatch (or turn the dial for a countdown of your own), then start it. It stays until you point at it, then tucks away when you move off; while it runs, click its ring in the notch to open or close it |
 | Click the pin at the notch's right edge | Hold the notch open as it is now (open, with charts, or with music: the matching always-open mode); click again to go back to your default. It takes clicks even while the rest passes them through |
 | Ctrl+Alt+N | Next mode: your default → Always open → with charts → with music → your default |
 | Ctrl+Alt+M | Show only the music view (or grow the Now Playing card, with the charts open); press again to close it |
@@ -272,7 +276,7 @@ Windows account (DPAPI).
 | `Lyrics.cs` | Synced lyrics: LRCLIB lookup, cache, LRC parsing, scrolling display |
 | `Visualizer.cs` | The visualizer: WASAPI loopback capture, FFT, and its styles |
 | `Shelf.cs` | The file shelf: dropping in, tiles with shell icons, dragging out, opening |
-| `Timer.cs` | The timer and Pomodoro: its page, the ring in the header, the chime |
+| `Timer.cs` | The timer, Pomodoro and stopwatch: the page and its dial, the ring in the header, the chime |
 | `Terminal.cs` | The quick terminal: its window and the PowerShell session behind it |
 | `PhoneRelay.cs` | Notifications to your phone: reading Windows' notifications, ntfy, Bark, webhook |
 | `Modes.cs` | The modes and their shortcut, click-through, opacity and its slider, the tray icon |
@@ -291,7 +295,7 @@ Windows account (DPAPI).
 | `--autostart on\|off` | Turn launch at login on or off, then exit |
 | `--detail` | Open the detail view after a few seconds and keep it open |
 | `--music` | Open the music view shortly after launch (as Ctrl+Alt+M does) |
-| `--timer` | Open the timer shortly after launch and start it |
+| `--timer [stopwatch\|laps\|open]` | Open the timer shortly after launch and start it (`stopwatch`: the stopwatch; `laps`: the stopwatch, taking nine laps; `open`: just open the page) |
 | `--media-demo` | Use made-up players instead of the real ones (for screenshots) |
 | `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `song`, `timer`. With `--debug`, every frame's shape is logged |
 | `--snapshot file.png` | Save just the notch (transparent background) once it settles, then exit |

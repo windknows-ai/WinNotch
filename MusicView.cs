@@ -53,7 +53,7 @@ namespace WinNotch
             get
             {
                 return detailPage == DetailPage.Music ? MusicH : detailPage == DetailPage.Shelf ? ShelfH
-                    : detailPage == DetailPage.Timer ? TimerH
+                    : detailPage == DetailPage.Timer ? TimerHeight
                     : Lerp(DetailH, ExpandedH, EaseInOut(expandMix));
             }
         }

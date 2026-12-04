@@ -56,7 +56,7 @@ namespace WinNotch
         /// --media-demo: made-up players instead of the real ones (for screenshots).
         public static bool MediaDemo;
         /// --music: open the music view (as the shortcut does) shortly after launch.
-        public static bool ForceMusic, ForceTimer;
+        public static bool ForceMusic, ForceTimer, ForceStopwatch, TimerOnlyOpen, TimerLaps;
         /// A mode forced from the command line for this run; null uses the saved one.
         public static NotchMode? StartMode;
 
@@ -77,7 +77,12 @@ namespace WinNotch
             ForceDetail = Array.IndexOf(args, "--detail") >= 0;
             MediaDemo = Array.IndexOf(args, "--media-demo") >= 0;
             ForceMusic = Array.IndexOf(args, "--music") >= 0;
-            ForceTimer = Array.IndexOf(args, "--timer") >= 0;
+            int timer = Array.IndexOf(args, "--timer");
+            ForceTimer = timer >= 0;
+            string timerArg = ForceTimer && timer + 1 < args.Length ? args[timer + 1] : "";
+            ForceStopwatch = timerArg == "stopwatch" || timerArg == "laps";
+            TimerLaps = timerArg == "laps";
+            TimerOnlyOpen = timerArg == "open";
             int test = Array.IndexOf(args, "--activity-test");
             if (test >= 0) ActivityTest = test + 1 < args.Length && !args[test + 1].StartsWith("--") ? args[test + 1] : "message";
             int settings = Array.IndexOf(args, "--settings");
@@ -267,7 +272,7 @@ namespace WinNotch
         // Text: GDI ClearType needs an opaque background, so content is drawn onto an opaque
         // black buffer (text with GDI, bars with GDI+), then copied into the notch with full
         // alpha. The notch is solid black there anyway, so the result is identical, only sharp.
-        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge;
+        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge, fontDial, fontDialSmall;
         float fontScale;
         IntPtr dibBits;
         IntPtr contentDc, contentDib, contentOld, contentBits;
@@ -334,6 +339,7 @@ namespace WinNotch
             };
             MouseDown += delegate(object s, MouseEventArgs e) { OnPress(e); };
             MouseMove += delegate(object s, MouseEventArgs e) { OnPointerMove(e); };
+            MouseWheel += delegate(object s, MouseEventArgs e) { OnTimerWheel(e); };
 
             SystemEvents.DisplaySettingsChanged += delegate { MoveToDisplay(displayName, false); };
             menu.Opening += delegate { RefreshDisplayMenu(); };
@@ -550,6 +556,8 @@ namespace WinNotch
                 fontSmall = MakeFont(10.5f, 400);
                 pinFont = MakeIconFont(11.5f);
                 fontBadge = MakeFont(7.5f, 700);
+                fontDial = MakeFont(21f, 300, true);
+                fontDialSmall = MakeFont(17f, 300, true);
             }
 
         }
@@ -706,10 +714,10 @@ namespace WinNotch
 
         void DeleteFonts()
         {
-            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge })
+            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge, fontDial, fontDialSmall })
                 if (font != IntPtr.Zero) Native.DeleteObject(font);
             measured.Clear(); // keyed by font handle, which may be reused
-            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = fontTitle = fontBody = fontSmall = pinFont = fontBadge = IntPtr.Zero;
+            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = fontTitle = fontBody = fontSmall = pinFont = fontBadge = fontDial = fontDialSmall = IntPtr.Zero;
         }
 
         IntPtr CreateDib(out IntPtr bits)
@@ -845,7 +853,7 @@ namespace WinNotch
             else if (inside && hovering) timerVisited = true;
             if (!inside) dwellBlocked = false;
 
-            if (menu.Visible || pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging || barDragging)
+            if (menu.Visible || pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging || barDragging || dialDragging)
             {
                 // Stay open while the menu is up (changes in it show live) or a group is held.
                 hovering = true;
@@ -894,7 +902,20 @@ namespace WinNotch
             {
                 musicTestShown = true;
                 OpenTimer(true);
-                StartTimer();
+                if (Program.ForceStopwatch)
+                {
+                    stopwatchMode = true;
+                    StartStopwatch();
+                    if (Program.TimerLaps)
+                    {
+                        // Nine laps of uneven length, for testing the list.
+                        var lapper = new System.Windows.Forms.Timer { Interval = 330 };
+                        int count = 0;
+                        lapper.Tick += delegate { Lap(); if (++count == 9) lapper.Stop(); lapper.Interval = 250 + count * 37 % 160; };
+                        lapper.Start();
+                    }
+                }
+                else if (!Program.TimerOnlyOpen) StartTimer();
             }
             if (Program.ForceMusic && now > 1.5 && !musicTestShown)
             {
@@ -1089,7 +1110,8 @@ namespace WinNotch
             bool activitySettled = StepActivity(dt);
             bool expandSettled = StepExpand(dt);
             bool peekSettled = StepPeek(dt);
-            bool settled = widthSettled && layoutSettled && detailSettled && activitySettled && expandSettled && peekSettled && !dragging
+            bool growSettled = StepTimerGrow(dt);
+            bool settled = widthSettled && layoutSettled && detailSettled && activitySettled && expandSettled && peekSettled && growSettled && !dragging
                 && Math.Abs(p - target) < 0.0004 && Math.Abs(v) < 0.004;
             if (settled)
             {
@@ -1493,7 +1515,7 @@ namespace WinNotch
 
         bool Shows(Group group)
         {
-            if (group == Group.Timer) return timerActive;
+            if (group == Group.Timer) return TimerBusy;
             return Shows(ItemsOf(group)) && (group != Group.Battery || battery >= 0);
         }
 
@@ -1799,6 +1821,7 @@ namespace WinNotch
         {
             if (e.Button != MouseButtons.Left) return;
             if (OnBarPress(e.Location)) return;
+            if (OnDialPress(e.Location)) return;
             // The expanded view keeps its draggable header above the interactive cards.
             bool detailOpen = dTarget > 0.5 && dp > 0.9;
             if (detailOpen && e.Y > NotchH * scale)
@@ -1832,6 +1855,7 @@ namespace WinNotch
             if (seeking) MoveSeek(e.X);
             if (volumeDragging) MoveVolume(e.X);
             if (barDragging) MoveBar(e.X);
+            if (dialDragging) MoveDial(e.Location);
             OnCardPointerMove(e.Location);
             OnShelfPointerMove(e.Location);
         }
@@ -1842,6 +1866,7 @@ namespace WinNotch
             if (seeking) EndSeek();
             if (volumeDragging) EndVolume();
             if (barDragging) EndBar();
+            if (dialDragging) EndDial();
             OnCardRelease();
             OnShelfRelease();
             // A short click (no long press, no drag) on the Media item opens the music view.
