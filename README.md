@@ -93,7 +93,17 @@ Rest the pointer on it for a moment and it drops open into live charts:
 - Optional: for frame rates, an administrator account or membership in the
   *Performance Log Users* group (frame rates are counted with Event Tracing for Windows).
 
-## Build and run
+## Download
+
+Get `WinNotch.exe` from the [latest release](https://github.com/windknows-ai/WinNotch/releases/latest),
+put it in a folder of your own (it runs from wherever it is; nothing to install) and open it.
+The notch appears at the top of your screen; right-click it for the menu and Settings.
+
+The exe isn't signed, so the first time Windows SmartScreen may say it "protected your PC":
+click **More info → Run anyway**. If you'd rather not trust a downloaded exe, build it yourself
+from the source below; it takes a few seconds.
+
+## Build from source
 
 WinNotch is built with the C# compiler that ships with Windows. Get the code with Git, or
 without it: **Code → Download ZIP** on GitHub, then extract it. In PowerShell, in that folder:

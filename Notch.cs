@@ -37,6 +37,15 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+// Shown in the exe's Properties → Details; bump with each release.
+[assembly: System.Reflection.AssemblyTitle("WinNotch")]
+[assembly: System.Reflection.AssemblyProduct("WinNotch")]
+[assembly: System.Reflection.AssemblyDescription("A notch for Windows")]
+[assembly: System.Reflection.AssemblyCopyright("MIT License")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.0")]
+
 namespace WinNotch
 {
     static class Program
