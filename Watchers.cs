@@ -103,6 +103,7 @@ namespace WinNotch
                 watcher.EnumerationCompleted += (w, o) =>
                 {
                     lock (gate) Program.Log("bluetooth: " + names.Count + " paired, " + Count(true) + " connected");
+                    WatchBatteries();
                 };
                 watcher.Start();
                 return true;
@@ -120,6 +121,71 @@ namespace WinNotch
             if (watcher == null) return;
             try { watcher.Stop(); } catch { }
             watcher = null;
+            if (batteryTimer != null) { batteryTimer.Dispose(); batteryTimer = null; }
+        }
+
+        // MARK: Battery, while connected
+
+        /// (name, percent): a connected device's battery fell to 20% or 10%.
+        public event Action<string, int> LowBattery;
+
+        readonly Dictionary<string, int> batteries = new Dictionary<string, int>();   // id → last level read
+        readonly Dictionary<string, int> warnedAt = new Dictionary<string, int>();    // id → the threshold last warned about
+        System.Threading.Timer batteryTimer;
+
+        /// Connected devices whose battery Windows knows, as last read: (name, percent).
+        public List<KeyValuePair<string, int>> Batteries()
+        {
+            var result = new List<KeyValuePair<string, int>>();
+            lock (gate)
+                foreach (var pair in batteries)
+                {
+                    bool on;
+                    string name;
+                    if (connected.TryGetValue(pair.Key, out on) && on && names.TryGetValue(pair.Key, out name))
+                        result.Add(new KeyValuePair<string, int>(name, pair.Value));
+                }
+            return result;
+        }
+
+        /// Reads every connected device's battery now and then every few minutes after.
+        void WatchBatteries()
+        {
+            if (batteryTimer != null) return;
+            batteryTimer = new System.Threading.Timer(delegate { ReadBatteries(); }, null, 3000, 3 * 60 * 1000);
+        }
+
+        void ReadBatteries()
+        {
+            var ids = new List<KeyValuePair<string, Guid>>();
+            lock (gate)
+                foreach (var pair in connected)
+                {
+                    Guid container;
+                    if (pair.Value && containers.TryGetValue(pair.Key, out container) && container != Guid.Empty)
+                        ids.Add(new KeyValuePair<string, Guid>(pair.Key, container));
+                }
+            foreach (var pair in ids)
+            {
+                int level = Battery(pair.Value);
+                if (level < 0) continue;
+                string name;
+                int threshold = level <= 10 ? 10 : level <= 20 ? 20 : 0;
+                int warned;
+                lock (gate)
+                {
+                    batteries[pair.Key] = level;
+                    if (!names.TryGetValue(pair.Key, out name)) continue;
+                    warnedAt.TryGetValue(pair.Key, out warned);
+                    // Charged back up: warn again next time it runs low.
+                    if (threshold == 0) { warnedAt.Remove(pair.Key); continue; }
+                    if (warned != 0 && warned <= threshold) continue;
+                    warnedAt[pair.Key] = threshold;
+                }
+                Program.Log("bluetooth: " + name + " battery low (" + level + "%)");
+                int shown = level;
+                post(() => { if (LowBattery != null) LowBattery(name, shown); });
+            }
         }
 
         int Count(bool state)
@@ -174,6 +240,7 @@ namespace WinNotch
                         Thread.Sleep(delay);
                         int battery = Battery(container);
                         if (battery < 0) continue;
+                        lock (gate) batteries[update.Id] = battery;
                         post(() => { if (Changed != null) Changed(name, true, battery); });
                         return;
                     }

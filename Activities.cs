@@ -32,6 +32,9 @@ namespace WinNotch
         public Color Tint = Color.Empty;
         /// Seconds of entrance animation after it's shown (frames keep coming until then).
         public double AnimateFor;
+        /// Pointing at it doesn't open the notch: it stays, its clock waits, and what it drew
+        /// with AddActivityHit can be clicked (a screenshot to drag out, the volume to adjust).
+        public bool Interactive;
 
         internal double Started; // when ShowActivity put it up
 
@@ -59,8 +62,33 @@ namespace WinNotch
             {
                 if (activity == null || dragging || menu.Visible) return false;
                 if (IslandMode) return true;
-                return !hovering && !pressing && dTarget < 0.5 && dp < 0.05;
+                return (!hovering || activity.Interactive) && !pressing && dTarget < 0.5 && dp < 0.05;
             }
+        }
+
+        /// An interactive activity is up and the pointer is on it.
+        bool OnInteractiveActivity { get { return ActivityVisible && activity.Interactive && hovering; } }
+
+        readonly List<KeyValuePair<RectangleF, Action<PointF>>> activityHits = new List<KeyValuePair<RectangleF, Action<PointF>>>();
+
+        /// A clickable part of an interactive activity, recorded as it's drawn.
+        void AddActivityHit(RectangleF rect, Action<PointF> action)
+        {
+            activityHits.Add(new KeyValuePair<RectangleF, Action<PointF>>(rect, action));
+        }
+
+        /// A press on an interactive activity in the notch. True if it landed on something.
+        bool OnActivityPress(Point point)
+        {
+            if (!ActivityVisible || !activity.Interactive || activityMix < 0.9f || IslandMode) return false;
+            for (int i = activityHits.Count - 1; i >= 0; i--)
+                if (activityHits[i].Key.Contains(point))
+                {
+                    activityHits[i].Value(point);
+                    StartAnimation();
+                    return true;
+                }
+            return false;
         }
 
         internal void ShowActivity(Activity next)
@@ -99,10 +127,14 @@ namespace WinNotch
             double dt = lastActivityTick < 0 ? 0 : now - lastActivityTick;
             lastActivityTick = now;
             bool visible = ActivityVisible;
-            if (visible && p > 0.9) activity.Shown += dt;
+            if (visible && p > 0.9 && !OnInteractiveActivity) activity.Shown += dt; // waits while it's pointed at
             foreach (var a in activities)
                 if (a.Realtime && !(visible && a == activity && p > 0.9)) a.Shown += dt;
-            if (activities.RemoveAll(a => a.Duration > 0 && a.Shown >= a.Duration) > 0) RefreshActivity();
+            if (activities.RemoveAll(a => a.Duration > 0 && a.Shown >= a.Duration) > 0)
+            {
+                if (Program.Debug) Program.Log("activity: done (hovering " + hovering + ", visible " + visible + ")");
+                RefreshActivity();
+            }
 
             visible = ActivityVisible;
             if (visible != activityWasVisible)
@@ -180,6 +212,7 @@ namespace WinNotch
         void DrawActivity(int left, int right, int bottom, float alpha)
         {
             var shown = activity ?? fadingActivity;
+            activityHits.Clear();
             if (shown != null && shown.Draw != null && alpha > 0) shown.Draw(left, right, bottom, alpha);
         }
 

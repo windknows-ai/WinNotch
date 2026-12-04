@@ -1,4 +1,5 @@
 # Builds WinNotch.exe with the C# compiler that ships with Windows (.NET Framework 4.x); no SDK needed.
+# The WebView2 files in lib\ and the full screen page in immersive\ are built into the exe.
 #   .\build.ps1        build
 #   .\build.ps1 run    build, stop a running copy, and start the new one
 param([string]$Action = "")
@@ -15,13 +16,16 @@ if ($Action -eq "run") {
     Start-Sleep -Milliseconds 300
 }
 
-$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Media.cs", "NowPlaying.cs", "MusicView.cs", "Visualizer.cs", "Processes.cs", "Lyrics.cs", "Shelf.cs", "Timer.cs", "Terminal.cs", "PhoneRelay.cs", "Startup.cs", "Modes.cs", "SettingsWindow.cs", "Record.cs" |
+$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Media.cs", "NowPlaying.cs", "MusicView.cs", "Visualizer.cs", "Immersive.cs", "Processes.cs", "Lyrics.cs", "WordLyrics.cs", "Shelf.cs", "Timer.cs", "Privacy.cs", "Agents.cs", "AgentHook.cs","Screenshots.cs", "Mixer.cs", "Terminal.cs", "PhoneRelay.cs", "Startup.cs", "Modes.cs", "SettingsWindow.cs", "Record.cs" |
     ForEach-Object { Join-Path $here $_ }
 
 # x64: the ETW frame counter lays out native structs for 64-bit.
 & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 `
     /out:"$here\WinNotch.exe" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll /r:System.Web.Extensions.dll /r:System.Security.dll `
+    /r:"$here\lib\Microsoft.Web.WebView2.Core.dll" `
+    /resource:"$here\lib\Microsoft.Web.WebView2.Core.dll",WebView2.Core.dll /resource:"$here\lib\WebView2Loader.dll",WebView2Loader.dll `
+    /resource:"$here\immersive\index.html",Immersive.index.html /resource:"$here\immersive\app.js",Immersive.app.js `
     /r:"$framework\System.Runtime.dll" /r:"$framework\System.Runtime.InteropServices.WindowsRuntime.dll" `
     /r:"$winmd\Windows.Foundation.winmd" /r:"$winmd\Windows.Devices.winmd" /r:"$winmd\Windows.Media.winmd" /r:"$winmd\Windows.Storage.winmd" `
     /r:"$winmd\Windows.UI.winmd" /r:"$winmd\Windows.ApplicationModel.winmd" `

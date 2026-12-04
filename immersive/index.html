@@ -1,0 +1,182 @@
+<!doctype html>
+<!-- WinNotch's full screen music view: shown in WebView2 by Immersive.cs, which serves this
+     file and app.js from inside the exe and talks to the page with web messages. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WinNotch</title>
+<style>
+:root {
+    --u: 1px;
+    --display: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Yu Gothic UI", "Malgun Gothic", sans-serif;
+    --text: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Yu Gothic UI", "Malgun Gothic", sans-serif;
+    --ease: cubic-bezier(.22, .8, .2, 1);
+}
+html, body {
+    margin: 0; height: 100%; overflow: hidden; background: transparent; color: #fff;
+    font-family: var(--text); user-select: none; -webkit-user-select: none; cursor: default;
+}
+body.idle, body.idle * { cursor: none !important; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; outline: none; }
+
+#stage { position: fixed; inset: 0; visibility: hidden; overflow: hidden; background: #000; contain: strict; }
+#bg { position: absolute; inset: 0; width: 100%; height: 100%; }
+#grain { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: overlay; opacity: .09; }
+#shade { position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(120% 90% at 30% 50%, rgba(0,0,0,0) 0%, rgba(0,0,0,.22) 100%); }
+#veil { position: absolute; inset: 0; background: #000; pointer-events: none; }
+/* Everything but the background: one layer, scaled out of the notch as the view grows. */
+#scene { position: absolute; inset: 0; }
+#stage.moving #scene, #stage.moving #bg { will-change: transform; }
+
+.box { position: absolute; transition: left .7s var(--ease), top .7s var(--ease), width .7s var(--ease), height .7s var(--ease), opacity .5s ease; }
+
+/* The cover. */
+#art { border-radius: calc(var(--u) * 14); transform-origin: 50% 50%;
+    transition: left .7s var(--ease), top .7s var(--ease), width .7s var(--ease), height .7s var(--ease), opacity .5s ease,
+        transform .8s cubic-bezier(.3, 1.35, .45, 1), border-radius .7s var(--ease); }
+#art .pic { position: absolute; inset: 0; border-radius: inherit; background: rgba(255,255,255,.08) center / cover no-repeat;
+    box-shadow: 0 calc(var(--u) * 28) calc(var(--u) * 70) rgba(0,0,0,.42), 0 calc(var(--u) * 4) calc(var(--u) * 14) rgba(0,0,0,.2);
+    opacity: 0; transition: opacity .9s ease; }
+#art .pic.on { opacity: 1; }
+#art .pic.blank { display: flex; align-items: center; justify-content: center; }
+.flow #art { border-radius: calc(var(--u) * 9); }
+
+/* Title and artist. */
+#meta { display: flex; flex-direction: column; justify-content: flex-start; overflow: hidden; }
+#title { font-family: var(--display); font-weight: 650; font-size: calc(var(--u) * 25); line-height: 1.25;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -.005em; }
+#artist { font-size: calc(var(--u) * 19); line-height: 1.3; opacity: .62; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: calc(var(--u) * 3); }
+.flow #meta { justify-content: center; }
+.flow #title { font-size: calc(var(--u) * 21); }
+.flow #artist { font-size: calc(var(--u) * 16.5); }
+
+/* The progress bar and times. */
+#bar { }
+#track { position: relative; height: calc(var(--u) * 18); cursor: pointer; }
+#rail { position: absolute; left: 0; right: 0; top: 50%; height: calc(var(--u) * 5); transform: translateY(-50%); border-radius: 99px;
+    background: rgba(255,255,255,.2); overflow: hidden; transition: height .2s ease; }
+#fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(255,255,255,.88); border-radius: 99px; }
+#track:hover #rail, #track.drag #rail { height: calc(var(--u) * 9); }
+#times { display: flex; justify-content: space-between; font-size: calc(var(--u) * 13); opacity: .55;
+    font-variant-numeric: tabular-nums; margin-top: calc(var(--u) * 1); }
+
+/* Previous, play / pause, next. */
+#buttons { display: flex; align-items: center; justify-content: center; gap: calc(var(--u) * 34); }
+#buttons button { display: flex; align-items: center; justify-content: center; border-radius: 50%;
+    width: calc(var(--u) * 52); height: calc(var(--u) * 52); transition: background .2s ease, transform .2s ease, opacity .2s ease; }
+#buttons button:hover { background: rgba(255,255,255,.1); }
+#buttons button:active { transform: scale(.9); }
+#buttons button.off { opacity: .3; pointer-events: none; }
+#buttons svg { width: 52%; height: 52%; fill: #fff; }
+#bPlay { width: calc(var(--u) * 64) !important; height: calc(var(--u) * 64) !important; }
+#bPlay svg { width: 56%; height: 56%; }
+
+#vis { pointer-events: auto; cursor: pointer; }
+.flow #vis { opacity: .5; }
+
+/* The lyrics, in a column. */
+#lyrics { overflow: visible; pointer-events: none; }
+#col { position: absolute; inset: 0; pointer-events: auto;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 82%, transparent 100%); }
+.flow #lyrics { opacity: 0; pointer-events: none; }
+.flow #col { pointer-events: none; }
+.ln { position: absolute; left: 0; top: 0; width: 100%; box-sizing: border-box;
+    font-family: var(--display); font-weight: 700; line-height: 1.24; letter-spacing: -.012em;
+    padding: .2em .32em; margin-left: -.32em; border-radius: .32em; transform-origin: 0 50%;
+    mix-blend-mode: plus-lighter; will-change: transform, opacity, filter;
+    opacity: .3; transition: opacity .55s ease, filter .55s ease, background-color .25s ease; cursor: pointer; overflow-wrap: anywhere; }
+.ln.on { opacity: 1; transition: filter .3s ease, background-color .25s ease; }
+#col.hover .ln { filter: none !important; }
+#col.hover .ln:hover { background-color: rgba(255,255,255,.07); }
+.w { display: inline-block; white-space: pre; padding: .16em .12em; margin: -.16em -.12em;
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 45.5%, rgba(0,0,0,.3) 54.5%, rgba(0,0,0,.3) 100%);
+    -webkit-mask-size: 220% 100%; -webkit-mask-repeat: no-repeat; -webkit-mask-position: 0% 0;
+    transition: transform .7s var(--ease), text-shadow .7s ease; }
+.w.wide { -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 33.3%, rgba(0,0,0,.3) 66.7%, rgba(0,0,0,.3) 100%);
+    -webkit-mask-size: 300% 100%; }
+.ln.on .w { transition: none; }
+.ln.duet { text-align: right; transform-origin: 100% 50%; }
+.ln .bgv { font-size: .6em; font-weight: 600; margin-top: .2em; opacity: .8; }
+.ln .tr { font-size: .46em; font-weight: 600; line-height: 1.3; margin-top: .32em; opacity: .55; letter-spacing: 0; }
+.dots { position: absolute; left: 0; top: 0; display: flex; gap: .36em; padding: .3em 0; transform-origin: 0 50%; pointer-events: none; }
+.dots i { display: block; width: .34em; height: .34em; border-radius: 50%; background: #fff; opacity: .25; }
+
+/* The lyrics, one line at a time. */
+#flowBox { display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.column #flowBox, .column #flowNext { opacity: 0; }
+.fl { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; flex-wrap: wrap; align-content: center;
+    justify-content: center; row-gap: .12em; font-family: var(--display); font-weight: 700; line-height: 1.28;
+    letter-spacing: -.01em; transition: opacity .5s ease, filter .5s ease, transform .6s var(--ease); }
+.fl.gone { opacity: 0; filter: blur(calc(var(--u) * 16)); transform: scale(1.07) translateY(-3%); }
+.fw { display: inline-block; white-space: pre; transform-origin: 50% 60%; will-change: transform, opacity; }
+.fl .dots { position: static; }
+.fw.small { font-size: .5em; font-weight: 600; }
+.fbr { flex-basis: 100%; height: 0; }
+.ftr { flex-basis: 100%; font-size: .36em; font-weight: 600; opacity: .6; margin-top: .5em; letter-spacing: 0; padding: 0 .4em; }
+#flowNext { text-align: center; font-family: var(--display); font-weight: 600; opacity: .4; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; font-size: calc(var(--u) * 22); transition: opacity .5s ease; }
+.flow #flowNext { opacity: .42; }
+
+/* Top right: the lyrics' look, and back into the notch. */
+#corner { position: absolute; display: flex; gap: calc(var(--u) * 12); align-items: center; }
+#corner button { height: calc(var(--u) * 40); border-radius: 99px; background: rgba(255,255,255,.1);
+    -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); transition: background .2s ease, transform .2s ease; }
+#corner button:hover { background: rgba(255,255,255,.18); }
+#corner button:active { transform: scale(.95); }
+#bLook { padding: 0 calc(var(--u) * 16); font-size: calc(var(--u) * 14.5); }
+#bLook span { opacity: .65; }
+#bLook b { font-weight: 600; }
+#bClose { width: calc(var(--u) * 40); display: flex; align-items: center; justify-content: center; }
+#bClose svg { width: 46%; height: 46%; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* What fades when the pointer rests. */
+.chrome { transition: opacity .6s ease, left .7s var(--ease), top .7s var(--ease), width .7s var(--ease), height .7s var(--ease); }
+body.idle .chrome { opacity: 0 !important; }
+body.idle #corner { opacity: 0; }
+#corner { transition: opacity .6s ease; }
+
+/* Nothing playing. */
+#empty { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+#empty .big { font-family: var(--display); font-weight: 650; font-size: calc(var(--u) * 34); }
+#empty .small { font-size: calc(var(--u) * 18); opacity: .6; margin-top: calc(var(--u) * 12); }
+.none #empty { display: flex; }
+.none #art, .none #meta, .none #bar, .none #buttons, .none #vis, .none #lyrics, .none #flowBox, .none #flowNext { opacity: 0 !important; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+    <canvas id="bg"></canvas>
+    <div id="grain"></div>
+    <div id="shade"></div>
+
+    <div id="scene">
+    <div id="lyrics" class="box"><div id="col"></div></div>
+    <div id="flowBox" class="box"></div>
+    <div id="flowNext" class="box"></div>
+
+    <div id="art" class="box"><div class="pic"></div><div class="pic"></div></div>
+    <div id="meta" class="box"><div id="title"></div><div id="artist"></div></div>
+    <div id="bar" class="box chrome">
+        <div id="track"><div id="rail"><div id="fill"></div></div></div>
+        <div id="times"><span id="tNow">0:00</span><span id="tLeft">-0:00</span></div>
+    </div>
+    <div id="buttons" class="box chrome">
+        <button id="bPrev" title="Previous"><svg viewBox="0 0 24 24"><path d="M6 5.5h2.2v13H6zM20 5.9v12.2c0 .8-.9 1.3-1.6.8L9.6 12.8a1 1 0 0 1 0-1.6l8.8-6.1c.7-.5 1.6 0 1.6.8z"/></svg></button>
+        <button id="bPlay" title="Play / pause"><svg viewBox="0 0 24 24"><path id="playIcon" d="M7 4.9v14.2c0 .9 1 1.4 1.7.9l11-7.1a1.1 1.1 0 0 0 0-1.8l-11-7.1C8 3.5 7 4 7 4.9z"/></svg></button>
+        <button id="bNext" title="Next"><svg viewBox="0 0 24 24"><path d="M15.8 5.5H18v13h-2.2zM4 5.9v12.2c0 .8.9 1.3 1.6.8l8.8-6.1a1 1 0 0 0 0-1.6L5.6 5.1C4.9 4.6 4 5.1 4 5.9z"/></svg></button>
+    </div>
+    <canvas id="vis" class="box chrome"></canvas>
+
+    <div id="corner">
+        <button id="bLook" title="How the lyrics are set (L)"><span>Lyrics · </span><b id="lookName">Column</b></button>
+        <button id="bClose" title="Back into the notch (Esc)"><svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
+    </div>
+
+    <div id="empty"><div class="big" id="emptyBig">Nothing playing</div><div class="small">Play something in any app and it shows up here.</div></div>
+    </div>
+    <div id="veil"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -145,6 +145,18 @@ namespace WinNotch
             catch { }
         }
 
+        /// Mutes or unmutes the default output (the mixer's speaker).
+        public void SetMute(bool mute)
+        {
+            if (output == null) return;
+            try
+            {
+                var context = Guid.Empty;
+                output.SetMute(mute, ref context);
+            }
+            catch { }
+        }
+
         // AUDIO_VOLUME_NOTIFICATION_DATA: guidEventContext (16), bMuted (4), fMasterVolume (4), ...
         void OnOutput(IntPtr data)
         {

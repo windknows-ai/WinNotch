@@ -31,7 +31,7 @@ namespace WinNotch
         int ringHead;
         Thread thread;
         volatile bool running;
-        double peakDb = -30, wavePeak = 0.05;
+        double peakDb = -30;
         int sampleRate = 48000;
 
         public bool Running { get { return running; } }
@@ -263,23 +263,90 @@ namespace WinNotch
             peakDb = Math.Max(peakDb, -55);
             double floor = peakDb - 48;
 
-            float wp = 0;
+            MakeWave();
             lock (gate)
             {
                 for (int b = 0; b < Bands; b++)
                     bands[b] = (float)Math.Max(0, Math.Min(1, (level[b] - floor) / (peakDb - floor)));
                 if (top < -90) Array.Clear(bands, 0, Bands); // silence
-                int start = (ringHead + Size - WaveLength) % Size;
-                for (int i = 0; i < WaveLength; i++)
-                {
-                    float v = ring[(start + i) % Size];
-                    wave[i] = v;
-                    if (Math.Abs(v) > wp) wp = Math.Abs(v);
-                }
-                wavePeak = Math.Max(wp, Math.Max(0.02, wavePeak * 0.97));
-                float gain = (float)(0.9 / wavePeak);
-                for (int i = 0; i < WaveLength; i++) wave[i] = Math.Max(-1, Math.Min(1, wave[i] * gain));
+                Array.Copy(waveNext, wave, WaveLength);
             }
+        }
+
+        // MARK: The oscilloscope line
+
+        readonly float[] line = new float[Size], slow = new float[Size], waveNext = new float[WaveLength], lastShape = new float[WaveLength];
+        bool haveShape;
+
+        /// The oscilloscope's line, held still: a scope shows the same stretch of each cycle,
+        /// starting where the wave rises through zero (of the bass, which sets the cycle); of
+        /// the nearest few such places, the one that looks most like the last line is taken.
+        /// The hiss is smoothed out, and the height follows how loud the music is (slowly),
+        /// rather than every line being stretched to the top.
+        void MakeWave()
+        {
+            for (int i = 0; i < Size; i++) line[i] = ring[(ringHead + i) % Size]; // oldest first
+            // Smoothed both ways (no lag): about 2.5 kHz for the line, 150 Hz to find the cycle.
+            double fs = Math.Max(8000, sampleRate);
+            LowPass(line, (float)Cutoff(2500, fs));
+            Array.Copy(line, slow, Size);
+            LowPass(slow, (float)Cutoff(150, fs));
+            LowPass(slow, (float)Cutoff(150, fs));
+
+            // About 21 ms shown (512 points, every other sample at 48 kHz).
+            int step = Math.Max(1, (int)Math.Round(fs / 24000));
+            int span = (WaveLength - 1) * step + 1;
+            // Not the last few samples: the backward smoothing has only just started there.
+            int newest = Size - span - 48, oldest = Math.Max(1, newest - Size / 2);
+            int start = newest, tried = 0;
+            double best = double.NegativeInfinity;
+            for (int c = newest; c > oldest && tried < 24; c--)
+            {
+                if (!(slow[c - 1] < 0 && slow[c] >= 0)) continue;
+                tried++;
+                if (!haveShape) { start = c; break; } // the newest, with nothing to match
+                double dot = 0, e1 = 1e-12, e2 = 1e-12;
+                for (int i = 0; i < WaveLength; i += 2)
+                {
+                    float a = line[c + i * step], b = lastShape[i];
+                    dot += a * b; e1 += a * a; e2 += b * b;
+                }
+                // Alike in shape, and not much older than the newest (a small nudge).
+                double score = dot / Math.Sqrt(e1 * e2) - (newest - c) * 0.00004;
+                if (score > best) { best = score; start = c; }
+            }
+
+            double sum = 0;
+            for (int i = 0; i < WaveLength; i++)
+            {
+                float v = line[start + i * step];
+                lastShape[i] = v;
+                sum += v * v;
+            }
+            haveShape = sum > 1e-10;
+            // Loudness: quick to rise, slow to fall; quiet passages draw a smaller line.
+            double rms = Math.Sqrt(sum / WaveLength);
+            waveRms = rms > waveRms ? waveRms + (rms - waveRms) * 0.35 : waveRms + (rms - waveRms) * 0.025;
+            double gain = 0.3 / Math.Max(waveRms, 0.012);
+            for (int i = 0; i < WaveLength; i++)
+                waveNext[i] = (float)Math.Tanh(lastShape[i] * gain * 1.25); // soft at the top, never clipped flat
+        }
+
+        double waveRms = 0.05;
+
+        static double Cutoff(double hz, double fs)
+        {
+            double x = 2 * Math.PI * hz / fs;
+            return x / (x + 1);
+        }
+
+        /// A one-pole low-pass, forward then backward, so the line doesn't shift in time.
+        static void LowPass(float[] x, float a)
+        {
+            float y = x[0];
+            for (int i = 0; i < x.Length; i++) { y += a * (x[i] - y); x[i] = y; }
+            y = x[x.Length - 1];
+            for (int i = x.Length - 1; i >= 0; i--) { y += a * (x[i] - y); x[i] = y; }
         }
 
         void Fade()
@@ -375,7 +442,7 @@ namespace WinNotch
         readonly Spectrum spectrum = new Spectrum();
         VisualizerStyle visualizer = VisualizerStyle.Bars;
         readonly float[] visGoal = new float[Spectrum.Bands], visLevel = new float[Spectrum.Bands], visCap = new float[Spectrum.Bands];
-        readonly float[] visWave = new float[Spectrum.WaveLength];
+        readonly float[] visWave = new float[Spectrum.WaveLength], waveGoal = new float[Spectrum.WaveLength];
         bool visualizerDrawn; // set by drawing; read by the media timer
         double visualizerSeen = -10;
 
@@ -409,7 +476,7 @@ namespace WinNotch
         {
             // Kept for a second after it was last drawn, so a transition that hides it for a few
             // frames doesn't restart the capture.
-            if (visualizerDrawn) visualizerSeen = Now;
+            if (visualizerDrawn || ImmersiveUp) visualizerSeen = Now;
             bool wanted = visualizer != VisualizerStyle.Off && Now - visualizerSeen < 1.0 && playing && !Program.MediaDemo;
             if (wanted && !spectrum.Running) spectrum.Start();
             else if (!wanted && spectrum.Running) spectrum.Stop();
@@ -423,15 +490,24 @@ namespace WinNotch
                     visGoal[b] = (float)Math.Max(0, Math.Min(1, (0.75 - 0.45 * x) * (0.55 + 0.45 * Math.Sin(Now * (3 + b * 0.37) + b))
                         + beat * 0.35 * (1 - x)));
                 }
+                // A held cycle of a made-up tone, its overtones swelling and fading, as a
+                // triggered scope shows a real one.
                 for (int i = 0; i < Spectrum.WaveLength; i++)
-                    visWave[i] = (float)(0.6 * Math.Sin(i * 0.09 + Now * 9) * Math.Sin(i * 0.013 + Now * 2) + 0.2 * Math.Sin(i * 0.31 + Now * 17));
+                {
+                    double p = 2 * Math.PI * i / 170.0;
+                    waveGoal[i] = (float)Math.Tanh(1.25 * (0.5 * Math.Sin(p) * (0.75 + 0.25 * Math.Sin(Now * 1.3))
+                        + 0.22 * Math.Sin(3 * p + 0.6) * (0.55 + 0.45 * Math.Sin(Now * 2.1))
+                        + 0.1 * Math.Sin(7 * p + 1.1) * (0.5 + 0.5 * Math.Sin(Now * 3.7))));
+                }
             }
-            else if (spectrum.Running) spectrum.Read(visGoal, visWave);
+            else if (spectrum.Running) spectrum.Read(visGoal, waveGoal);
             else
             {
                 Array.Clear(visGoal, 0, visGoal.Length);
-                for (int i = 0; i < visWave.Length; i++) visWave[i] *= 0.8f;
+                Array.Clear(waveGoal, 0, waveGoal.Length);
             }
+            // Each line eased toward the next, so the scope glides rather than flickers.
+            for (int i = 0; i < visWave.Length; i++) visWave[i] += (waveGoal[i] - visWave[i]) * 0.5f;
 
             for (int b = 0; b < Spectrum.Bands; b++)
             {
@@ -616,14 +692,34 @@ namespace WinNotch
             float mid = r.Y + r.Height / 2;
             for (int i = 0; i < n; i++)
             {
-                float v = visWave[i * (Spectrum.WaveLength - 1) / (n - 1)];
-                float edge = (float)Math.Sin(Math.PI * i / (n - 1)); // pinned at both ends
-                points[i] = new PointF(r.X + r.Width * i / (n - 1), mid - v * edge * r.Height / 2 * 0.95f);
+                // Interpolated between samples; easing to the middle only near the two ends.
+                float x = i * (Spectrum.WaveLength - 1) / (float)(n - 1);
+                int a = (int)x, b = Math.Min(Spectrum.WaveLength - 1, a + 1);
+                float v = visWave[a] + (visWave[b] - visWave[a]) * (x - a);
+                float q = Math.Min(i, n - 1 - i) / ((n - 1) * 0.14f);
+                float edge = q >= 1 ? 1 : q * q * (3 - 2 * q);
+                points[i] = new PointF(r.X + r.Width * i / (n - 1), mid - v * edge * r.Height / 2 * 0.92f);
             }
-            using (var glow = new Pen(Color.FromArgb((int)(70 * alpha), color), 5 * s) { LineJoin = LineJoin.Round })
-                cg.DrawLines(glow, points);
-            using (var pen = new Pen(Dim(light, alpha), Math.Max(1.2f, 1.6f * s)) { LineJoin = LineJoin.Round })
-                cg.DrawLines(pen, points);
+            // The cover's color at the ends, lighter in the middle (as the mirrored bars).
+            var band = new RectangleF(r.X - 1, r.Y, r.Width + 2, r.Height);
+            using (var soft = new LinearGradientBrush(band, Color.Black, Color.Black, LinearGradientMode.Horizontal))
+            using (var sharp = new LinearGradientBrush(band, Color.Black, Color.Black, LinearGradientMode.Horizontal))
+            {
+                soft.InterpolationColors = new ColorBlend
+                {
+                    Colors = new[] { Color.FromArgb((int)(20 * alpha), color), Color.FromArgb((int)(80 * alpha), color), Color.FromArgb((int)(20 * alpha), color) },
+                    Positions = new[] { 0f, 0.5f, 1f },
+                };
+                sharp.InterpolationColors = new ColorBlend
+                {
+                    Colors = new[] { Dim(color, alpha * 0.7f), Dim(light, alpha), Dim(color, alpha * 0.7f) },
+                    Positions = new[] { 0f, 0.5f, 1f },
+                };
+                using (var glow = new Pen(soft, 6 * s) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    cg.DrawLines(glow, points);
+                using (var pen = new Pen(sharp, Math.Max(1.2f, 1.7f * s)) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    cg.DrawLines(pen, points);
+            }
         }
 
         static string VisualizerName(VisualizerStyle style)

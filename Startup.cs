@@ -234,6 +234,17 @@ namespace WinNotch
                 else if (id == 3) ToggleTerminal();
                 return;
             }
+            if (m.Msg == 0x004A) // WM_COPYDATA: from a Claude Code hook
+            {
+                var data = (AgentHook.CopyData)System.Runtime.InteropServices.Marshal.PtrToStructure(m.LParam, typeof(AgentHook.CopyData));
+                if (data.Tag.ToInt64() == AgentHook.Magic && data.Size > 0 && data.Size < 1 << 20)
+                {
+                    string text = System.Runtime.InteropServices.Marshal.PtrToStringUni(data.Data, data.Size / 2).TrimEnd('\0');
+                    try { OnAgentHookMessage(text); } catch (Exception e) { Program.Log("agent hook: " + e.Message); }
+                    m.Result = new IntPtr(1);
+                    return;
+                }
+            }
             base.WndProc(ref m);
         }
     }

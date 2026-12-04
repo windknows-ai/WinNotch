@@ -20,7 +20,10 @@ namespace WinNotch
         None = 0,
         // 64 was the low-battery alert (removed); LoadLiveSettings drops it from old settings.
         Volume = 1, Brightness = 2, Charging = 4, Bluetooth = 8, CapsLock = 16, Microphone = 32, Media = 128,
-        All = Volume | Brightness | Charging | Bluetooth | CapsLock | Microphone | Media,
+        Privacy = 256, Screenshot = 512, Agents = 1024,
+        All = Volume | Brightness | Charging | Bluetooth | CapsLock | Microphone | Media | Privacy | Screenshot | Agents,
+        /// Added after the first settings were saved: on for everyone until switched off.
+        Newer = Privacy | Screenshot | Agents,
     }
 
     sealed partial class NotchWindow
@@ -63,6 +66,8 @@ namespace WinNotch
                     if (name.Trim() != "Alerts") names.Add(name.Trim());
                 LiveKind saved;
                 if (Enum.TryParse(string.Join(", ", names.ToArray()), out saved)) live = saved & LiveKind.All;
+                // Saved before these existed: they start on.
+                if (Settings.Get("liveNewer") == null) live |= LiveKind.Newer;
             }
             gpuBackground = Settings.Get("gpuBackground") == "true";
         }
@@ -71,7 +76,10 @@ namespace WinNotch
         {
             live = on ? live | kind : live & ~kind;
             Settings.Set("live", live.ToString());
+            Settings.Set("liveNewer", "1");
             UpdateSensorNeeds();
+            UpdateTargetWidth(); // the privacy dots and the agents' group come and go with theirs
+            StartAnimation();
         }
 
         internal void SetGpuBackground(bool watchGpu)
@@ -96,13 +104,20 @@ namespace WinNotch
             brightnessWatcher.Changed += OnBrightness;
             brightnessWatcher.Start(post);
             bluetooth.Changed += OnBluetooth;
+            bluetooth.LowBattery += OnBluetoothLow;
             bluetooth.Start(post);
             SystemEvents.PowerModeChanged += OnPowerMode;
+            StartPrivacy(post);
+            StartScreenshots(post);
+            StartAgents(post);
         }
 
         void StopLive()
         {
             SystemEvents.PowerModeChanged -= OnPowerMode;
+            privacy.Stop();
+            StopScreenshots();
+            StopAgents();
             if (audio != null) audio.Stop();
             brightnessWatcher.Stop();
             bluetooth.Stop();
@@ -113,13 +128,32 @@ namespace WinNotch
         void OnVolume(float level, bool muted)
         {
             if (!LiveOn(LiveKind.Volume)) return;
-            if (MusicShowing) { Render(); return; } // the music view's own volume bar shows it
+            if (MusicShowing || MixerOpen) { Render(); return; } // their own volume bars show it
+            // Pointing at it holds it: drag its bar or turn the wheel to set the volume, click
+            // anywhere else on it for the mixer.
             ShowActivity(new Activity
             {
-                Key = "volume", Priority = 1, Duration = 1.6, Realtime = true, Width = 250,
-                Draw = (l, r, b, a) => DrawLevel(muted ? IconMute : VolumeIcon(level), muted ? Color.FromArgb(150, 150, 150) : Color.White,
-                    muted ? 0 : level, muted ? "Muted" : Math.Round(level * 100).ToString(), l, r, b, a),
+                Key = "volume", Priority = 1, Duration = 1.6, Realtime = true, Width = 250, Interactive = true,
+                Draw = (l, r, b, a) =>
+                {
+                    var bar = DrawLevel(muted ? IconMute : VolumeIcon(level), muted ? Color.FromArgb(150, 150, 150) : Color.White,
+                        muted ? 0 : level, muted ? "Muted" : Math.Round(level * 100).ToString(), l, r, b, a);
+                    float s = scale;
+                    AddActivityHit(RectangleF.FromLTRB(l, 0, r, b), pt => OpenMixer(true));
+                    if (bar.Width > 0)
+                    {
+                        volumeBar = bar;
+                        AddActivityHit(new RectangleF(bar.X - 6 * s, 0, bar.Width + 12 * s, b), BeginVolume);
+                    }
+                },
             });
+        }
+
+        /// The wheel over the volume popup: 2% a notch.
+        void OnVolumeWheel(MouseEventArgs e)
+        {
+            if (e.Delta == 0 || audio == null || !OnInteractiveActivity || activity.Key != "volume") return;
+            audio.SetVolume(audio.Volume + (e.Delta > 0 ? 0.02f : -0.02f));
         }
 
         static string VolumeIcon(float level)
@@ -170,6 +204,19 @@ namespace WinNotch
                     DrawLine(IconBluetooth, btConnected ? Blue : Color.FromArgb(150, 150, 150), btName, status,
                         btConnected && btBattery >= 0 && btBattery <= 20 ? Red : Color.FromArgb(150, 150, 150), l, r, b, a);
                 },
+            });
+        }
+
+        /// A connected device (headphones, a mouse) running low: at 20%, and again at 10%.
+        void OnBluetoothLow(string name, int level)
+        {
+            if (!LiveOn(LiveKind.Bluetooth)) return;
+            float s = scale;
+            float width = (Measure(name, fontValue) + Measure("100% left", fontLabel)) / s + 110;
+            ShowActivity(new Activity
+            {
+                Key = "bluetooth-low", Priority = 2, Duration = 4, Width = Math.Max(240, Math.Min(380, width)), Tint = level <= 10 ? Red : Color.Empty,
+                Draw = (l, r, b, a) => DrawLine(IconBluetooth, Red, name, level + "% left", Red, l, r, b, a),
             });
         }
 
@@ -247,7 +294,7 @@ namespace WinNotch
         // MARK: Drawing
 
         /// Icon, a level bar across the middle, and the value at the right (volume, brightness).
-        void DrawLevel(string icon, Color iconColor, float level, string value, int l, int r, int b, float a)
+        RectangleF DrawLevel(string icon, Color iconColor, float level, string value, int l, int r, int b, float a)
         {
             float s = scale;
             int x = PutIcon(icon, iconColor, a, l + (int)Math.Round(4 * s), b) + (int)Math.Round(12 * s);
@@ -255,7 +302,7 @@ namespace WinNotch
             int valueLeft = valueRight - Math.Max(Measure("100", fontValue), Measure(value, fontValue));
             PutText(value, fontValue, 255, a, valueRight, b, 1, true);
             int barRight = valueLeft - (int)Math.Round(12 * s);
-            if (barRight - x < 20) return;
+            if (barRight - x < 20) return RectangleF.Empty;
             int h = Math.Max(3, (int)Math.Round(5 * s)), y = (b - h) / 2;
             using (var track = new SolidBrush(Gray(60, a)))
             using (var path = RoundRect(new RectangleF(x, y, barRight - x, h), h / 2f))
@@ -265,6 +312,7 @@ namespace WinNotch
                 using (var brush = new SolidBrush(Dim(Color.White, a)))
                 using (var path = RoundRect(new RectangleF(x, y, Math.Max(fill, h), h), h / 2f))
                     cg.FillPath(brush, path);
+            return new RectangleF(x, y, barRight - x, h);
         }
 
         /// Icon, a title, and a status at the right (microphone, Bluetooth).
@@ -364,6 +412,19 @@ namespace WinNotch
                 case "mic": OnMicMute(true); break;
                 case "song": if (NowPlaying != null) ShowSongActivity(NowPlaying); break;
                 case "timer": StartTimer(); PhaseEnded(true); break; // a Pomodoro focus phase ending
+                case "camera": ShowSensorUse(new SensorUse { Sensor = Sensor.Camera, App = "Camera", Key = "test" }); break;
+                case "inuse": // as if the camera and the microphone had just been taken (until the next real change)
+                    OnSensorUses(new System.Collections.Generic.List<SensorUse>
+                    {
+                        new SensorUse { Sensor = Sensor.Camera, App = "Camera", Key = "test-camera" },
+                        new SensorUse { Sensor = Sensor.Microphone, App = "Voice Recorder", Key = "test-mic" },
+                    });
+                    break;
+                case "lowbattery": OnBluetoothLow("Headphones", 18); break;
+                case "agent": ShowAgentActivity("Claude finished", "WinNotch", Color.Empty, 4, "agent-done"); break;
+                case "waiting": ShowAgentActivity("Codex needs you", "WinNotch", Amber, 8, "agent-waiting"); break;
+                case "mixer": OpenMixer(true); break;
+                case "hookoffer": ShowAgentHookOffer(); break;
                 default: ShowMessage("test", "Live activities", "work", 3); break;
             }
         }

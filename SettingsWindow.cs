@@ -390,7 +390,8 @@ namespace WinNotch
                 lyricsHeaderBox.Enabled = lyricsBox.Checked;
             };
             y += S(28);
-            var lyricsNote = Label(page, "Looks each new song up on lrclib.net, a free lyrics database: its title, artist, album and length are sent there. "
+            var lyricsNote = Label(page, "First in the AMLL database's list of word-timed lyrics, downloaded from GitHub daily (nothing about the song is sent); "
+                + "if it isn't there, on lrclib.net, a free lyrics database: its title, artist, album and length are sent there. "
                 + "Found lyrics are kept in %APPDATA%\\WinNotch\\lyrics, so a song is only looked up once.", S(44), y);
             lyricsNote.ForeColor = Muted;
             y += lyricsNote.Height + S(12);
@@ -568,9 +569,18 @@ namespace WinNotch
             intro.ForeColor = Muted;
             y += intro.Height + S(14);
 
-            var kinds = new[] { LiveKind.Volume, LiveKind.Brightness, LiveKind.Media, LiveKind.Charging, LiveKind.Bluetooth, LiveKind.CapsLock, LiveKind.Microphone };
-            var labels = new[] { "Volume", "Brightness (the laptop's own screen)", "Song changes", "Charger plugged in or out", "Bluetooth devices connecting", "Caps Lock", "Microphone muted or unmuted" };
-            for (int i = 0; i < kinds.Length; i++)
+            var kinds = new List<LiveKind> { LiveKind.Volume, LiveKind.Brightness, LiveKind.Media, LiveKind.Charging, LiveKind.Bluetooth, LiveKind.CapsLock, LiveKind.Microphone,
+                LiveKind.Privacy, LiveKind.Screenshot };
+            var labels = new List<string> { "Volume (point at it to adjust; click it for the mixer)", "Brightness (the laptop's own screen)", "Song changes", "Charger plugged in or out",
+                "Bluetooth devices connecting, and their battery running low", "Caps Lock", "Microphone muted or unmuted",
+                "Camera, microphone or location in use (a dot while it is)", "Screenshots (drag them out, or keep them on the shelf)" };
+            // Only where Claude Code or Codex is installed.
+            if (NotchWindow.AgentsInstalled)
+            {
+                kinds.Add(LiveKind.Agents);
+                labels.Add("Claude Code and Codex at work, and when they finish");
+            }
+            for (int i = 0; i < kinds.Count; i++)
             {
                 var kind = kinds[i];
                 var box = Check(page, labels[i], S(24), y);
@@ -582,6 +592,26 @@ namespace WinNotch
                     var note = Label(page, "Windows shows its own volume popup too; it can't be turned off.", S(44), y - S(4));
                     note.ForeColor = Muted;
                     y += note.Height + S(2);
+                }
+                if (kind == LiveKind.Agents && AgentHook.ClaudeInstalled)
+                {
+                    // Claude Code's permission prompts only show through its hooks.
+                    var hook = Check(page, "Also when Claude Code asks for permission", S(44), y - S(2));
+                    hook.Checked = AgentHook.Installed;
+                    hook.CheckedChanged += delegate
+                    {
+                        if (loading) return;
+                        string error = hook.Checked ? AgentHook.Install() : AgentHook.Remove();
+                        if (error == null) return;
+                        MessageBox.Show(this, "Couldn't change Claude Code's settings: " + error, "WinNotch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        loading = true;
+                        hook.Checked = AgentHook.Installed;
+                        loading = false;
+                    };
+                    y += S(25);
+                    var note = Label(page, "Adds a hook to Claude Code's settings, for its new sessions.", S(64), y - S(2));
+                    note.ForeColor = Muted;
+                    y += note.Height + S(4);
                 }
             }
             y += S(14);

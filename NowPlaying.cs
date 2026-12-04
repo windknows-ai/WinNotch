@@ -109,6 +109,7 @@ namespace WinNotch
         /// Whether anything Now Playing draws is on screen and moving.
         bool MediaAnimating()
         {
+            if (ImmersiveUp) return true;
             var now = NowPlaying;
             bool open = p > 0.9;
             bool headerShows = open && Shows(Item.Media) && (IslandMode || activityMix < 1) && dp < 0.05;
@@ -137,7 +138,7 @@ namespace WinNotch
             bool needed = MediaAnimating();
             if (!needed && spectrum.Running) spectrum.Stop();
             // The visualizer moves at 60 fps; the rest is fine at 30.
-            int interval = needed && visualizerDrawn && visualizer != VisualizerStyle.Off ? 16 : 33;
+            int interval = needed && (visualizerDrawn || ImmersiveUp) && visualizer != VisualizerStyle.Off ? 16 : 33;
             if (mediaTimer.Interval != interval) mediaTimer.Interval = interval;
             if (needed != mediaTimer.Enabled) mediaTimer.Enabled = needed;
         }
@@ -156,6 +157,7 @@ namespace WinNotch
                 levels[i] += (goal - levels[i]) * k;
             }
             StepVisualizer(playing);
+            PumpImmersive();
             if (!animating) Render();
         }
 

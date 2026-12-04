@@ -17,7 +17,7 @@ using System.Drawing.Drawing2D;
 
 namespace WinNotch
 {
-    enum DetailPage { Charts, Music, Shelf, Timer }
+    enum DetailPage { Charts, Music, Shelf, Timer, Mixer, Agents }
 
     sealed partial class NotchWindow
     {
@@ -54,6 +54,8 @@ namespace WinNotch
             {
                 return detailPage == DetailPage.Music ? MusicH : detailPage == DetailPage.Shelf ? ShelfH
                     : detailPage == DetailPage.Timer ? TimerHeight
+                    : detailPage == DetailPage.Mixer ? Math.Max(mixerHeight, 2 * MixerRowH)
+                    : detailPage == DetailPage.Agents ? Math.Max(agentsHeight, AgentRowH + 14)
                     : Lerp(DetailH, ExpandedH, EaseInOut(expandMix));
             }
         }
@@ -67,6 +69,9 @@ namespace WinNotch
                 // Opened from the menu, it waits for the pointer; once the pointer has been on
                 // it, it closes when the pointer leaves, like the charts.
                 if (detailPage == DetailPage.Timer) return timerPinned && !timerVisited;
+                if (detailPage == DetailPage.Mixer) return (mixerPinned && !mixerVisited) || mixerDragging >= 0;
+                if (detailPage == DetailPage.Agents) return agentsPinned && !agentsVisited;
+                if (ImmersiveUp) return detailPage == DetailPage.Music && musicPinned; // folded under the full screen view
                 if (mode == NotchMode.AlwaysMusic) return true;
                 return detailPage == DetailPage.Music ? musicPinned
                     : mode == NotchMode.AlwaysDetail || (musicExpanded && musicPinned);
@@ -149,6 +154,8 @@ namespace WinNotch
                 detailPage = pendingPage.Value;
                 if (detailPage == DetailPage.Shelf) shelfPinned = pendingPin;
                 else if (detailPage == DetailPage.Timer) timerPinned = pendingPin;
+                else if (detailPage == DetailPage.Mixer) { mixerPinned = pendingPin; hovering = true; StartMixerTick(); }
+                else if (detailPage == DetailPage.Agents) { agentsPinned = pendingPin; hovering = true; }
                 else musicPinned = pendingPin;
                 pendingPage = null;
                 UpdateTargetWidth();
@@ -157,7 +164,7 @@ namespace WinNotch
             else if (detailPage != DetailPage.Charts)
             {
                 detailPage = DetailPage.Charts;
-                musicPinned = shelfPinned = timerPinned = false;
+                musicPinned = shelfPinned = timerPinned = mixerPinned = agentsPinned = false;
                 UpdateTargetWidth();
             }
         }
@@ -299,14 +306,20 @@ namespace WinNotch
                     vis = RectangleF.FromLTRB(vis.Left, vis.Top, vis.Right, lineY - 8 * s);
                 }
                 DrawVisualizer(vis, now != null ? now.Accent : Color.White, alpha, now != null && now.Playing);
+                // Full screen: a small round button in the visualizer's top right corner.
+                float fb = 22 * s, fx = vis.Right - fb, fy = vis.Y - 6 * s;
                 if (Now < visNameUntil)
                 {
                     // The style's name, for a moment after a click changed it.
                     float fade = (float)Math.Min(1, (visNameUntil - Now) / 0.4);
-                    PutText(VisualizerName(visualizer), fontSmall, 200, alpha * fade, (int)Math.Round(vis.Right),
+                    PutText(VisualizerName(visualizer), fontSmall, 200, alpha * fade, (int)Math.Round(fx - 8 * s),
                         (int)Math.Round(vis.Y + 2 * s), 1, true, (int)Math.Round(vis.Y - 14 * s));
                 }
                 AddHit(vis, pt => { CycleVisualizer(); visNameUntil = Now + 1.4; }, "visualizer");
+                using (var disc = new SolidBrush(Gray(36, alpha))) cg.FillEllipse(disc, fx, fy, fb, fb);
+                using (var pen = new Pen(Gray(215, alpha), 1.4f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    DrawCorners(cg, pen, fx + fb / 2, fy + fb / 2, 5 * s, false);
+                AddHit(new RectangleF(fx - 4 * s, fy - 4 * s, fb + 8 * s, fb + 8 * s), pt => OpenImmersive(), "immersive");
                 end = x + (int)Math.Round(TextW * s);
                 room = end - x;
             }
@@ -372,6 +385,7 @@ namespace WinNotch
                 using (var fill = new SolidBrush(Dim(Color.FromArgb(200, 200, 200), alpha)))
                 using (var path = RoundRect(new RectangleF(vx, volY - vh / 2, Math.Max(vh, vw * level), vh), vh / 2)) cg.FillPath(fill, path);
             volumeBar = new RectangleF(vx, volY - vh / 2, vw, vh);
+            AddHit(new RectangleF(x - 4 * s, volY - 12 * s, 24 * s, 24 * s), pt => OpenMixer(true), "speaker"); // the mixer
             if (audio != null) AddHit(new RectangleF(vx - 6 * s, volY - 10 * s, vw + 12 * s, 20 * s), BeginVolume, "volume");
 
             // Lyrics on or off, at the row's right end: lit on a soft disc when on, dim when off.

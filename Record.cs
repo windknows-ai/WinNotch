@@ -86,9 +86,134 @@ namespace WinNotch
                 "And let the city hum along", "Turn it up, the night is ours", "Neon fading into stars",
                 "Hold the moment, don't let go", "Drive until the sky is gold",
             };
+            // Timed word by word, as the AMLL database's are: the words over about 2.4 s, the
+            // last one held; one line with a backing vocal.
             var result = new LyricLine[lines.Length];
-            for (int i = 0; i < lines.Length; i++) result[i] = new LyricLine { Time = 80 + i * 3.2, Text = lines[i] };
+            for (int i = 0; i < lines.Length; i++)
+            {
+                double start = 80 + i * 3.2;
+                string[] parts = lines[i].Split(' ');
+                var words = new LyricWord[parts.Length];
+                double at = start;
+                for (int k = 0; k < parts.Length; k++)
+                {
+                    double length = k == parts.Length - 1 ? 0.75 : 1.65 / Math.Max(1, parts.Length - 1);
+                    words[k] = new LyricWord { Start = at, End = at + length, Text = parts[k] + (k < parts.Length - 1 ? " " : "") };
+                    at += length;
+                }
+                result[i] = new LyricLine { Time = start, End = at, Text = lines[i], Words = words };
+            }
+            result[4].Background = new[]
+            {
+                new LyricWord { Start = 93.6, End = 94.2, Text = "the night " },
+                new LyricWord { Start = 94.2, End = 95.0, Text = "is ours" },
+            };
             return result;
+        }
+
+        // MARK: Tours
+
+        bool demoDrag; // a made-up drag of files over the notch (the real one ends with the button)
+
+        /// One-shot: runs `step` this many seconds after launch.
+        void At(double seconds, Action step)
+        {
+            var timer = new System.Windows.Forms.Timer { Interval = Math.Max(1, (int)((seconds - Now) * 1000)) };
+            timer.Tick += delegate { timer.Stop(); timer.Dispose(); step(); Render(); };
+            timer.Start();
+        }
+
+        /// --tour: a few seconds of use, scripted, for videos.
+        ///   grow:  (with --hover) once the charts are open, the Now Playing card grows into the
+        ///          music view, then the visualizer goes through some styles.
+        ///   shelf: (with --hover) files are dragged over the notch and dropped on the shelf, twice;
+        ///          the files are the ones in the folder given after it.
+        ///   modes: the modes shortcut, pressed every few seconds, with a popup in the island.
+        ///   immersive: (with --music) the music view goes full screen, shows the lyrics in one
+        ///          look and then the other (back to the first), and goes back after the seconds
+        ///          given after it (default 12).
+        void StartTour(string name)
+        {
+            if (name == "grow")
+            {
+                At(6.2, ExpandMusic);
+                foreach (double t in new[] { 9.0, 10.8, 12.6 })
+                    At(t, () => { CycleVisualizer(); visNameUntil = Now + 1.4; });
+            }
+            else if (name == "shelf")
+            {
+                shelf.Clear(); // this run's own files only
+                var files = Program.TourArg != null && Directory.Exists(Program.TourArg) ? Directory.GetFiles(Program.TourArg) : new string[0];
+                Array.Sort(files);
+                int half = (files.Length + 1) / 2;
+                At(1.7, () => { demoDrag = true; SetFileDragOver(true); });
+                At(3.3, () => DemoDrop(files, 0, half));
+                At(5.0, () => { demoDrag = true; SetFileDragOver(true); });
+                At(6.6, () => DemoDrop(files, half, files.Length - half));
+            }
+            else if (name == "modes")
+            {
+                foreach (double t in new[] { 1.5, 4.5, 7.5, 10.5 }) At(t, CycleMode);
+                At(2.9, () => ShowTestActivity("volume"));
+            }
+            else if (name == "interact")
+            {
+                // A test of the interactive popups, with a made-up pointer: the image given is
+                // shown as a screenshot, pointed at (it should stay past its 5 s), kept on the
+                // shelf; then the volume popup is clicked, which opens the mixer.
+                string image = Program.TourArg;
+                At(1.5, () => { if (image != null) ShowScreenshot(image, Thumbnail(image, (int)Math.Round(52 * scale))); });
+                At(2.0, () => testPointer = new Point(origin.X + canvasW / 2 - (int)(60 * scale), screen.Y + (int)(12 * scale)));
+                At(8.0, () => Program.Log("tour: screenshot still up after 6 s pointed at: " + (activity != null && activity.Key == "screenshot")));
+                At(8.3, () => ClickActivityHit(0));
+                At(9.0, () => { Program.Log("tour: on the shelf: " + shelf.Contains(image)); testPointer = null; });
+                At(11.0, () => ShowTestActivity("volume"));
+                At(11.3, () => testPointer = new Point(origin.X + canvasW / 2 - (int)(80 * scale), screen.Y + (int)(12 * scale)));
+                At(11.8, () => ClickActivityHit(0));
+                At(14.0, () => Program.Log("tour: mixer open: " + MixerOpen));
+                At(16.0, () => testPointer = null);
+            }
+            else if (name == "agents")
+            {
+                // Made-up sessions (Claude Code and Codex at work, one waiting, one done), then
+                // the page with them, opened as a click on the header would.
+                At(1.0, () => { agents.AddDemo(); UpdateTargetWidth(); agentSpin.Start(); StartAnimation(); });
+                At(3.0, () => OpenAgents(true));
+            }
+            else if (name == "immersive")
+            {
+                double back;
+                if (!double.TryParse(Program.TourArg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out back)) back = 12;
+                At(3.2, OpenImmersive);
+                At(3.2 + back / 2, CycleImmersiveLook);
+                At(3.2 + back - 0.6, CycleImmersiveLook);
+                At(3.2 + back, CloseImmersive);
+            }
+        }
+
+        Point? testPointer; // where Poll takes the pointer to be, while a tour says
+
+        /// Presses and releases the middle of an interactive activity's clickable part (the
+        /// first recorded one, when several are), as a click there would.
+        void ClickActivityHit(int index)
+        {
+            if (index >= activityHits.Count) { Program.Log("tour: nothing to click"); return; }
+            var rect = activityHits[index].Key;
+            var args = new System.Windows.Forms.MouseEventArgs(System.Windows.Forms.MouseButtons.Left, 1,
+                (int)(rect.X + Math.Min(12 * scale, rect.Width / 2)), (int)(rect.Y + rect.Height / 2), 0);
+            OnPress(args);
+            OnRelease(args);
+        }
+
+        void DemoDrop(string[] files, int first, int count)
+        {
+            demoDrag = false;
+            SetFileDragOver(false);
+            for (int i = first; i < first + count; i++)
+                if (!shelf.Contains(files[i])) shelf.Add(files[i]);
+            SaveShelf();
+            if (!ShelfOpen) OpenShelf(false);
+            StartAnimation();
         }
 
         /// --timer turn: turns the dial from 5 to 45 minutes as a hand would, then starts it.

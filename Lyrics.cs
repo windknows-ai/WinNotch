@@ -1,8 +1,10 @@
 // Synced lyrics, from LRCLIB (lrclib.net, a free, open lyrics database): on unless turned off
 // (the button in the music view, or Settings → Music). Windows' media sessions don't carry
-// lyrics, so for each new track the title, artist, album and length are sent to lrclib.net;
-// that's the only network request WinNotch makes, and only while lyrics are on. What comes back
-// (or that nothing did) is kept in %APPDATA%\WinNotch\lyrics, so a song is looked up once.
+// lyrics, so for each new track the title, artist, album and length are sent to lrclib.net
+// (unless the AMLL database has the song timed word by word: WordLyrics.cs, which sends nothing
+// about it); with that database's downloads, those are the only network requests WinNotch
+// makes, and only while lyrics are on. What comes back (or that nothing did) is kept in
+// %APPDATA%\WinNotch\lyrics, so a song is looked up once.
 //
 // Only time-synced lyrics are used: plain text can't follow the song.
 //
@@ -28,6 +30,12 @@ namespace WinNotch
     {
         public double Time;   // seconds
         public string Text;
+        // Only word-timed lyrics (WordLyrics.cs) have these:
+        public double End;              // seconds; 0 when not known
+        public LyricWord[] Words;       // the words (or syllables) and when each is sung
+        public LyricWord[] Background;  // the backing vocals', sung over the line
+        public string Translation;
+        public bool Duet;               // sung by the other voice
     }
 
     static class LyricsSource
@@ -51,6 +59,10 @@ namespace WinNotch
 
         static LyricLine[] Lookup(string title, string artist, string album, double seconds)
         {
+            // Timed word by word, when the AMLL database has the song (nothing about it is sent).
+            var timed = WordLyrics.Find(title, artist, seconds);
+            if (timed != null) return timed;
+
             // Cached per version: the same title and artist can be a studio take and a 90-second
             // live cut, with different lyrics timings. Without a length nothing is cached.
             int length = (int)Math.Round(seconds);
@@ -164,7 +176,7 @@ namespace WinNotch
         static readonly Regex Suffix = new Regex(@"\s*([\(\[（【][^\)\]）】]*[\)\]）】]|-\s*(live|remix|伴奏|现场|live version).*)\s*$", RegexOptions.IgnoreCase);
 
         /// The title without what players add after it: "(Live)", "（伴奏）", "[Remastered]", "- Live".
-        static string Clean(string title)
+        internal static string Clean(string title)
         {
             string clean = title;
             for (int i = 0; i < 3; i++)
@@ -470,6 +482,11 @@ namespace WinNotch
             int top = (int)Math.Round(r.Y), bottom = (int)Math.Round(r.Bottom);
             int left = (int)Math.Floor(r.Left), right = (int)Math.Ceiling(r.Right);
             cg.Flush(FlushIntention.Sync);
+            // What's behind the line at either end, for the soft edges: black in the music view,
+            // the card's grey while it's grown over the charts.
+            int middle = (top + bottom) / 2 + rowOffset;
+            Color leftBack = ContentPixel(left, middle), rightBack = ContentPixel(right - 1, middle);
+            int saved = Native.SaveDC(contentDc); // keeps the clip already set (the growing card's)
             Native.IntersectClipRect(contentDc, left, top + rowOffset, right, bottom + rowOffset);
             for (int k = 0; k < n; k++)
             {
@@ -480,15 +497,22 @@ namespace WinNotch
                 int brightness = k == current ? (int)(120 + 135 * e) : k == current - 1 ? (int)(255 - 135 * e) : 120;
                 PutText(LyricText(lines[k]), fontLyric, brightness, alpha, x, bottom, -1, true, top);
             }
-            Native.SelectClipRgn(contentDc, IntPtr.Zero);
+            Native.RestoreDC(contentDc, saved);
 
             // Soft edges where the line runs out of room.
             int fade = (int)Math.Round(28 * s);
-            var background = NotchBackground();
-            using (var l = new LinearGradientBrush(new Rectangle(left - 1, top, fade + 1, bottom - top), background, Color.FromArgb(0, background), LinearGradientMode.Horizontal))
+            using (var l = new LinearGradientBrush(new Rectangle(left - 1, top, fade + 1, bottom - top), leftBack, Color.FromArgb(0, leftBack), LinearGradientMode.Horizontal))
                 cg.FillRectangle(l, left, top, fade, bottom - top);
-            using (var rr = new LinearGradientBrush(new Rectangle(right - fade, top, fade + 1, bottom - top), Color.FromArgb(0, background), background, LinearGradientMode.Horizontal))
+            using (var rr = new LinearGradientBrush(new Rectangle(right - fade, top, fade + 1, bottom - top), Color.FromArgb(0, rightBack), rightBack, LinearGradientMode.Horizontal))
                 cg.FillRectangle(rr, right - fade, top, fade, bottom - top);
+        }
+
+        /// A pixel of the content drawn so far (after a flush), opaque.
+        Color ContentPixel(int x, int y)
+        {
+            if (x < 0 || y < 0 || x >= canvasW || y >= canvasH) return NotchBackground();
+            int bgra = System.Runtime.InteropServices.Marshal.ReadInt32(contentBits, (y * canvasW + x) * 4);
+            return Color.FromArgb(255, (bgra >> 16) & 0xFF, (bgra >> 8) & 0xFF, bgra & 0xFF);
         }
 
         static string LyricText(LyricLine line) { return line.Text.Length > 0 ? line.Text : "♪"; }

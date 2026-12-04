@@ -42,9 +42,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyProduct("WinNotch")]
 [assembly: System.Reflection.AssemblyDescription("A notch for Windows")]
 [assembly: System.Reflection.AssemblyCopyright("MIT License")]
-[assembly: System.Reflection.AssemblyVersion("1.0.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.2.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.2")]
+[assembly: System.Reflection.AssemblyVersion("1.0.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.3.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.3")]
 
 namespace WinNotch
 {
@@ -54,6 +54,10 @@ namespace WinNotch
         public static bool Demo;
         /// --detail: open the detail view a few seconds after launch and keep it open (testing).
         public static bool ForceDetail;
+        /// --hover: act as if the pointer came to rest on the notch 1.5 s after launch (videos).
+        public static bool HoverDemo;
+        /// --tour grow|shelf|modes [folder]: a scripted few seconds of use, for videos (Record.cs).
+        public static string Tour, TourArg;
         /// --activity-test [name]: show a sample live activity a few seconds after launch
         /// (volume, muted, brightness, charging, unplugged, bluetooth, caps, mic, battery).
         public static string ActivityTest;
@@ -75,6 +79,16 @@ namespace WinNotch
         [STAThread]
         static int Main(string[] args)
         {
+            // Run by Claude Code's hooks: pass the news on to the running notch and exit.
+            if (args.Length > 0 && args[0] == AgentHook.Arg) return AgentHook.Run();
+            // --claude-hook on|off: add or take out those hooks and exit (as the setting does).
+            int hookArg = Array.IndexOf(args, "--claude-hook");
+            if (hookArg >= 0)
+            {
+                bool on = hookArg + 1 < args.Length && args[hookArg + 1] == "on";
+                return (on ? AgentHook.Install() : AgentHook.Remove()) == null ? 0 : 1;
+            }
+
             // --autostart on|off: set launch at login and exit (for scripts and installers).
             int autostart = Array.IndexOf(args, "--autostart");
             if (autostart >= 0)
@@ -87,6 +101,13 @@ namespace WinNotch
             Debug = Array.IndexOf(args, "--debug") >= 0;
             Demo = Array.IndexOf(args, "--demo") >= 0;
             ForceDetail = Array.IndexOf(args, "--detail") >= 0;
+            HoverDemo = Array.IndexOf(args, "--hover") >= 0;
+            int tour = Array.IndexOf(args, "--tour");
+            if (tour >= 0 && tour + 1 < args.Length)
+            {
+                Tour = args[tour + 1];
+                if (tour + 2 < args.Length && !args[tour + 2].StartsWith("--")) TourArg = args[tour + 2];
+            }
             MediaDemo = Array.IndexOf(args, "--media-demo") >= 0;
             ForceMusic = Array.IndexOf(args, "--music") >= 0;
             int timer = Array.IndexOf(args, "--timer");
@@ -159,7 +180,7 @@ namespace WinNotch
 
     /// Items drawn together under one label, in reading order left to right. The clock sits
     /// between them, at the split that balances the two sides.
-    enum Group { Cpu, Ram, Gpu, Fps, Network, Date, Battery, Media, Disk, Timer }
+    enum Group { Cpu, Ram, Gpu, Fps, Network, Date, Battery, Media, Disk, Timer, Agent, Privacy }
 
     /// key=value lines in %APPDATA%\WinNotch\settings.ini. Only what the user picked is stored.
     static class Settings
@@ -360,7 +381,7 @@ namespace WinNotch
             };
             MouseDown += delegate(object s, MouseEventArgs e) { OnPress(e); };
             MouseMove += delegate(object s, MouseEventArgs e) { OnPointerMove(e); };
-            MouseWheel += delegate(object s, MouseEventArgs e) { OnTimerWheel(e); };
+            MouseWheel += delegate(object s, MouseEventArgs e) { OnTimerWheel(e); OnMixerWheel(e); OnVolumeWheel(e); };
 
             SystemEvents.DisplaySettingsChanged += delegate { MoveToDisplay(displayName, false); };
             menu.Opening += delegate { RefreshDisplayMenu(); };
@@ -475,6 +496,7 @@ namespace WinNotch
             pollTimer.Start();
             metricsTimer.Start();
             if (Program.Demo) StartDemo();
+            if (Program.Tour != null) StartTour(Program.Tour);
             if (Program.OpenSettingsPage != null) OpenSettings(Program.OpenSettingsPage);
         }
 
@@ -488,6 +510,7 @@ namespace WinNotch
             frames.Stop(); // ETW sessions outlive their process unless stopped
             UnregisterShortcuts();
             CloseTerminal();
+            ShutImmersive();
             PhoneRelay.Stop();
             StopLive();
             mediaTimer.Stop();
@@ -807,7 +830,7 @@ namespace WinNotch
 
         bool WantNotch()
         {
-            if (AlwaysOpen || musicPinned || shelfPinned || timerPinned || fileDragOver || ActivityVisible) return true;
+            if (AlwaysOpen || musicPinned || shelfPinned || timerPinned || mixerPinned || agentsPinned || fileDragOver || ActivityVisible) return true;
             if (mode == NotchMode.AlwaysBump) return hovering;
             return !covered || hovering;
         }
@@ -870,13 +893,18 @@ namespace WinNotch
 
             if (pressing && !dragging && now - pressTime >= LongPress) BeginDrag();
             CheckCardPress(now);
-            bool inside = hot.Contains(c.X, c.Y);
+            if (testPointer.HasValue) { c.X = testPointer.Value.X; c.Y = testPointer.Value.Y; } // a tour pointing at things
+            bool inside = hot.Contains(c.X, c.Y) || (Program.HoverDemo && now > 1.5);
             if (!TimerOpen) timerVisited = false;
             else if (inside && hovering) timerVisited = true;
+            if (!MixerOpen) mixerVisited = false;
+            else if (inside && hovering) mixerVisited = true;
+            if (!AgentsOpen) agentsVisited = false;
+            else if (inside && hovering) agentsVisited = true;
             if (!inside) dwellBlocked = false;
 
             WatchMenu();
-            if (menu.Visible || pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging || barDragging || dialDragging)
+            if (menu.Visible || pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging || barDragging || dialDragging || shotPressing || mixerDragging >= 0)
             {
                 // Stay open while the menu is up (changes in it show live) or a group is held.
                 hovering = true;
@@ -905,7 +933,7 @@ namespace WinNotch
             // Resting on the open notch for a while opens the detail; leaving closes it.
             SettlePages();
             if (target > 0.5 && inside && !menu.Visible && !pressing && !dragging && dTarget < 0.5 && !AlwaysOpen
-                && detailPage == DetailPage.Charts && !pendingPage.HasValue && !dwellBlocked)
+                && detailPage == DetailPage.Charts && !pendingPage.HasValue && !dwellBlocked && !OnInteractiveActivity)
             {
                 if (dwellSince < 0) dwellSince = now;
                 if (now - dwellSince >= DetailDelay && CardGroups().Count > 0) SetDetail(true);
@@ -918,8 +946,10 @@ namespace WinNotch
             {
                 if (now > 4 && target > 0.5 && dTarget < 0.5) SetDetail(true);
             }
-            else if (mode == NotchMode.AlwaysDetail && dTarget < 0.5 && dp < 0.02 && detailPage == DetailPage.Charts && !pendingPage.HasValue) SetDetail(true);
-            else if (mode == NotchMode.AlwaysMusic && dTarget < 0.5 && dp < 0.02 && !pendingPage.HasValue && !fileDragOver) OpenMusic(true);
+            // (The always-open modes don't open it while the music is full screen: the notch
+            // stays folded over it.)
+            else if (mode == NotchMode.AlwaysDetail && !ImmersiveUp && dTarget < 0.5 && dp < 0.02 && detailPage == DetailPage.Charts && !pendingPage.HasValue) SetDetail(true);
+            else if (mode == NotchMode.AlwaysMusic && !ImmersiveUp && dTarget < 0.5 && dp < 0.02 && !pendingPage.HasValue && !fileDragOver) OpenMusic(true);
             else if (dTarget > 0.5 && !KeepDetail && (!hovering || target < 0.5)) SetDetail(false);
             if (Program.ForceTimer && now > 1.5 && !musicTestShown)
             {
@@ -1148,7 +1178,7 @@ namespace WinNotch
             bool activitySettled = StepActivity(dt);
             bool expandSettled = StepExpand(dt);
             bool peekSettled = StepPeek(dt);
-            bool growSettled = StepTimerGrow(dt);
+            bool growSettled = StepTimerGrow(dt) & StepMixer(dt) & StepAgents(dt);
             bool settled = widthSettled && layoutSettled && detailSettled && activitySettled && expandSettled && peekSettled && growSettled && !dragging
                 && Math.Abs(p - target) < 0.0004 && Math.Abs(v) < 0.004;
             if (settled)
@@ -1383,7 +1413,8 @@ namespace WinNotch
                 // The shape and its shadow are only redrawn when they change: while just the
                 // content moves (a scrolling title, level bars), the last frame's are still there,
                 // since content is only ever copied inside the shape.
-                string shapeKey = string.Format(English, "{0} {1} {2} {3} {4} {5} {6} {7} {8}", w, h, rt, rb, shadow, background.ToArgb(), surfaceVersion, island, islandBackground.ToArgb());
+                string shapeKey = string.Format(English, "{0} {1} {2} {3} {4} {5} {6} {7} {8} {9}", w, h, rt, rb, shadow, background.ToArgb(), surfaceVersion, island, islandBackground.ToArgb(),
+                    q < 0.3f ? BumpDotsKey() : "");
                 if (shapeKey != lastShapeKey)
                 {
                     lastShapeKey = shapeKey;
@@ -1392,6 +1423,7 @@ namespace WinNotch
                     using (var fill = new SolidBrush(background)) g.FillPath(fill, path);
                     if (islandPath != null && islandBackground != background)
                         using (var fill = new SolidBrush(islandBackground)) g.FillPath(fill, islandPath);
+                    DrawBumpDots(g, x0, w, h, q);
                     g.Flush(FlushIntention.Sync);
                 }
                 t1 = Stopwatch.GetTimestamp();
@@ -1530,7 +1562,7 @@ namespace WinNotch
         float PinSlot { get { return 18f; } }
 
         static readonly Group[] GroupOrder =
-            { Group.Timer, Group.Cpu, Group.Ram, Group.Gpu, Group.Disk, Group.Fps, Group.Media, Group.Network, Group.Date, Group.Battery };
+            { Group.Timer, Group.Agent, Group.Cpu, Group.Ram, Group.Gpu, Group.Disk, Group.Fps, Group.Media, Group.Network, Group.Date, Group.Battery, Group.Privacy };
 
         static Item ItemsOf(Group group)
         {
@@ -1543,6 +1575,8 @@ namespace WinNotch
                 case Group.Network: return Item.Network;
                 case Group.Disk: return Item.Disk;
                 case Group.Timer: return Item.None; // not a choice: shown while a timer runs
+                case Group.Agent: return Item.None; // while Claude Code or Codex works
+                case Group.Privacy: return Item.None; // while the camera, microphone or location is in use
                 case Group.Date: return Item.Date;
                 case Group.Media: return Item.Media;
                 default: return Item.Battery;
@@ -1554,6 +1588,8 @@ namespace WinNotch
         bool Shows(Group group)
         {
             if (group == Group.Timer) return TimerBusy;
+            if (group == Group.Agent) return AgentsBusy;
+            if (group == Group.Privacy) return SensorsInUse().Count > 0;
             return Shows(ItemsOf(group)) && (group != Group.Battery || battery >= 0);
         }
 
@@ -1811,6 +1847,8 @@ namespace WinNotch
                 float fullH = (NotchH + DetailHeight) * s, fullRt = NotchTop * s;
                 if (detailPage == DetailPage.Shelf) DrawShelf(fullX0, fullW, fullH, fullRt, cards);
                 else if (detailPage == DetailPage.Timer) DrawTimer(fullX0, fullW, fullH, fullRt, cards);
+                else if (detailPage == DetailPage.Mixer) DrawMixer(fullX0, fullW, fullH, fullRt, cards);
+                else if (detailPage == DetailPage.Agents) DrawAgents(fullX0, fullW, fullH, fullRt, cards);
                 else if (detailPage == DetailPage.Music) DrawMusicView(fullX0, fullW, fullH, fullRt, cards);
                 else DrawDetail(fullX0, fullW, fullH, fullRt, cards);
             }
@@ -1867,6 +1905,7 @@ namespace WinNotch
                 if (!OnDetailPress(e.Location) && detailPage == DetailPage.Charts && !musicExpanded) OnCardPress(e.Location);
                 return;
             }
+            if (OnActivityPress(e.Location)) return; // a screenshot to drag out, the volume
             if (target < 0.5 || p < 0.9 || activityMix > 0.05) return;
             if (OnHeaderPress(e.Location)) return; // the Media item's buttons, the pin (also while the detail moves)
             if (!detailOpen && (dTarget > 0.5 || dp > 0.05)) return;
@@ -1896,6 +1935,8 @@ namespace WinNotch
             if (dialDragging) MoveDial(e.Location);
             OnCardPointerMove(e.Location);
             OnShelfPointerMove(e.Location);
+            OnShotPointerMove(e.Location);
+            if (mixerDragging >= 0) MoveMixer(e.X);
         }
 
         void OnRelease(MouseEventArgs e)
@@ -1907,6 +1948,8 @@ namespace WinNotch
             if (dialDragging) EndDial();
             OnCardRelease();
             OnShelfRelease();
+            OnShotRelease();
+            if (mixerDragging >= 0) EndMixer();
             // A short click (no long press, no drag) on the Media item opens the music view.
             bool click = pressing && !dragging;
             pressing = false;
@@ -2063,6 +2106,7 @@ namespace WinNotch
             }
             if (!result.Contains(ClockSlot)) result.Insert(result.Count / 2, ClockSlot);
             if (!result.Contains((int)Group.Timer)) result.Insert(0, (int)Group.Timer);
+            if (!result.Contains((int)Group.Agent)) result.Insert(result.IndexOf((int)Group.Timer) + 1, (int)Group.Agent);
             foreach (var g in GroupOrder) if (!result.Contains((int)g)) result.Add((int)g);
             return result;
         }
@@ -2091,6 +2135,12 @@ namespace WinNotch
 
                 case Group.Timer:
                     return DrawTimerGroup(x, bottom, alpha, draw);
+
+                case Group.Agent:
+                    return DrawAgentGroup(x, bottom, alpha, draw);
+
+                case Group.Privacy:
+                    return DrawPrivacyGroup(x, bottom, alpha, draw);
 
                 case Group.Disk:
                     x = Head("DISK", x, bottom, alpha, draw);
@@ -2471,6 +2521,7 @@ namespace WinNotch
             menu.Items.Add(displayMenu);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Timer\u2026", null, delegate { BeginInvoke((Action)(() => OpenTimer(true))); }));
+            menu.Items.Add(new ToolStripMenuItem("Volume mixer\u2026", null, delegate { BeginInvoke((Action)(() => OpenMixer(true))); }));
             var autostartItem = new ToolStripMenuItem("Launch at login", null, delegate { SetAutostart(!Autostart.IsOn); });
             menu.Opening += delegate { autostartItem.Checked = Autostart.IsOn; };
             menu.Items.Add(autostartItem);
@@ -2706,6 +2757,8 @@ namespace WinNotch
         [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr hdc);
         [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
         [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
+        [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr hdc, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int w, int h);
         [DllImport("gdi32.dll")]
         public static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER info, uint usage, out IntPtr bits, IntPtr section, uint offset);
         [DllImport("dwmapi.dll")] public static extern int DwmFlush();
@@ -2748,6 +2801,8 @@ namespace WinNotch
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("gdi32.dll")] public static extern int IntersectClipRect(IntPtr hdc, int left, int top, int right, int bottom);
         [DllImport("gdi32.dll")] public static extern int SelectClipRgn(IntPtr hdc, IntPtr region);
+        [DllImport("gdi32.dll")] public static extern int SaveDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] public static extern bool RestoreDC(IntPtr hdc, int saved);
 
 /// PROCESSENTRY32W (568 bytes on x64) without its 260-character name, which isn't needed:
         /// leaving it out keeps the struct blittable, so a snapshot of every process copies

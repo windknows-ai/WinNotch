@@ -117,7 +117,7 @@ namespace WinNotch
         /// where the notch and its shelf are (or will be, while it reshapes).
         void PollFileDrag()
         {
-            if (!fileDragOver) return;
+            if (!fileDragOver || demoDrag) return;
             bool held = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
             if (held && FileDragZone().Contains(Cursor.Position)) return;
             Program.Log("shelf: drag " + (held ? "went away" : "ended"));

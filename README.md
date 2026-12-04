@@ -32,6 +32,22 @@ Rest the pointer on it for a moment and it drops open into live charts:
   over the whole row into the music view. **Synced lyrics** (optional, from lrclib.net) scroll
   in the music view, show on the card, and can replace the title in the notch. When the song changes, a popup animates the new cover
   and title in.
+- **Full screen music:** the small button at the visualizer's top-right corner grows the music
+  view out of the notch to cover the screen. Behind it, the cover itself, blurred, slowly
+  warps and turns like paint stirred in water, breathing with the bass. The lyrics come in two
+  looks (the button at the top-right, or L): **Column** (the cover, controls and visualizer on
+  the left; the lyrics on springs beside it, each line following the one before a moment
+  later, the sung part of the line lighting up word by word, lines farther away smaller and
+  softer, dots counting down the gaps between lines; click a line to play from there, scroll
+  to look ahead) and **Flow** (one line at a time, large, each word popping in and glowing as
+  it's sung, then settling at its own small angle; the next line waits below). The visualizer
+  there takes its colors from the cover, and its oscilloscope line holds still on the
+  waveform's shape instead of jittering. Space plays or
+  pauses, the arrow keys skip 5 seconds, V changes the visualizer; the controls and pointer
+  fade when you leave the mouse still; Esc, a double-click or the button at the top-right
+  shrinks it back into the notch. It's a web page drawn by the graphics card (WebGL, in
+  Microsoft's WebView2), at the display's refresh rate; it loads in the background while the
+  music view is open, and is let go a few minutes after it closes.
 - **File shelf:** drag files or folders onto the notch and drop them to keep them there for
   later; drag one out again to drop it anywhere, or click it to open it. A small tray at the
   notch's left edge shows how many it holds. The shelf keeps references, not copies, and
@@ -57,7 +73,31 @@ Rest the pointer on it for a moment and it drops open into live charts:
 - **Bars or rings** for usage meters.
 - **Live activities:** the notch pops up on its own for a moment when the volume or
   brightness changes, the song changes, the charger is plugged in or out, a Bluetooth device
-  connects, or Caps Lock or the microphone mute is switched.
+  connects (with its battery, and again when it runs low), or Caps Lock or the microphone mute
+  is switched. Point at the volume popup to hold it: drag its bar or turn the wheel to set the
+  volume, click it for the mixer.
+- **Camera, microphone and location in use:** when an app starts using one, the notch says
+  which app; while it's in use, a dot shows (green for the camera, orange for the microphone,
+  blue for location), in the header and on the bump. Read from what Windows records for its
+  privacy settings, so it covers every app.
+- **Screenshots:** a new screenshot (Win+Shift+S, Print Screen) pops up as a thumbnail for a
+  few seconds; point at it to keep it there, drag it out to drop the file anywhere, click it to
+  open it, or Keep to put it on the shelf.
+- **Volume mixer:** right-click → Volume mixer (or click the volume popup, or the speaker in the
+  music view): the output device with its volume (and a Bluetooth headset's battery), then
+  every app with sound, each with its icon (click to mute), a slider, and a meter of what it's
+  playing.
+- **Claude Code and Codex** (only if either is installed): while one works on something, a
+  turning ring, its name and the project sit at the left of the header (and a dash on the
+  bump); when it's done (or Codex asks for approval), the notch says so, unless that app's
+  window is in front. Read from their own session logs on this computer. Click the group for a
+  page with every session at work (and those that just finished): the project, what it's doing
+  ("Editing Notch.cs"), what it was asked, and for how long. Claude Code's permission prompts
+  (and its questions and plans to approve) don't show in its logs: turn on *Also when Claude
+  Code asks for permission* in Settings → Activities (the notch also offers it, once, the first
+  time it sees Claude Code at work), and WinNotch adds a few hooks to Claude Code's
+  `settings.json` that tell the notch; turning it off takes out only those. If you move
+  WinNotch.exe, the hooks follow it the next time it starts.
 - **Five modes:** opens when pointed at (default); Auto; always open; always open with charts;
   always open with music.
   In the always-open modes clicks pass through the notch to what's behind it (hold Ctrl to use
@@ -89,6 +129,8 @@ Rest the pointer on it for a moment and it drops open into live charts:
 
 - Windows 10 (2004 or later) or Windows 11, 64-bit.
 - .NET Framework 4.8, which Windows already includes. No SDK or Visual Studio needed.
+- For full screen music: the Microsoft Edge WebView2 Runtime, which Windows 11 and up-to-date
+  Windows 10 already include (if it's missing, WinNotch offers the download page).
 - Optional: an NVIDIA GPU for GPU readings (read through the driver's `nvml.dll`).
 - Optional: for frame rates, an administrator account or membership in the
   *Performance Log Users* group (frame rates are counted with Event Tracing for Windows).
@@ -139,11 +181,13 @@ rights needed).
 | Right-click the notch, the bump or the tray icon | Mode, Show, Display, Launch at login, Settings, Quit; click anywhere else or press Esc to close it |
 | Click the Media item's cover or title | Open the music view (it closes when you move away) |
 | Click previous / play-pause / next in the header | Control the player |
-| In the music view | Click the cover to bring the player forward; previous / play / next; drag the progress bar to seek or the volume bar to set the volume; pick another app's cover; click the visualizer for the next style |
+| In the music view | Click the cover to bring the player forward; previous / play / next; drag the progress bar to seek or the volume bar to set the volume; pick another app's cover; click the visualizer for the next style; the button at its top-right goes full screen |
 | Drag files onto the notch or the bump | It opens on the shelf; drop them to keep them there |
 | On the shelf | Drag a file out to drop it anywhere (the target copies or moves it); click it to open it; its × (on hover) or Clear takes files off the shelf, never off the disk |
 | Click the tray at the notch's left edge | Open the shelf (it stays until you click the tray again) |
 | Right-click → Timer… | Open the timer: pick a countdown, Pomodoro or the stopwatch (or turn the dial for a countdown of your own), then start it. It stays until you point at it, then tucks away when you move off; while it runs, click its ring in the notch to open or close it |
+| Right-click → Volume mixer… | Each app's volume: drag a slider or turn the wheel over a row, click an icon to mute it. Also opened by clicking the volume popup or the speaker in the music view |
+| Point at a screenshot's popup | It stays while you point at it; drag it out to drop the file, click it to open it, Keep puts it on the shelf |
 | Click the pin at the notch's right edge | Hold the notch open as it is now (open, with charts, or with music: the matching always-open mode); click again to go back to your default. It takes clicks even while the rest passes them through |
 | Ctrl+Alt+N | Next mode: your default → Always open → with charts → with music → your default |
 | Ctrl+Alt+M | Show only the music view (or grow the Now Playing card, with the charts open); press again to close it |
@@ -197,10 +241,16 @@ view is open, volume changes show on its own volume bar instead of a popup.
 Notes:
 - CPU temperature is the hottest ACPI thermal zone, which follows the CPU on laptops.
 - 1% low is the average rate of the slowest 1% of frames over the last 10 seconds.
-- Lyrics: Windows' media sessions don't carry them, so they come from LRCLIB (lrclib.net) when
-  they're on: the lyrics button in the music view (by the volume) turns them on and off, as
-  does **Show synced lyrics** in Settings → Music (on by default). Only time-synced lyrics
-  are used (word-by-word timings are dropped). They run along one line under the visualizer,
+- Lyrics: Windows' media sessions don't carry them, so they're looked up when they're on: the
+  lyrics button in the music view (by the volume) turns them on and off, as does **Show synced
+  lyrics** in Settings → Music (on by default). First in the
+  [AMLL TTML Database](https://github.com/amll-dev/amll-ttml-db), lyrics timed word by word
+  by its contributors (with backing vocals, translations and duets where they have them): its
+  list of songs is downloaded from GitHub at most once a day and searched on your PC, and a
+  matched song's file is downloaded once. If it isn't there, LRCLIB (lrclib.net), timed by the
+  line; only time-synced lyrics are used. Full screen, word-timed lyrics light up exactly as
+  they're sung; lyrics timed by the line have their words' times estimated. In the music view
+  they run along one line under the visualizer,
   right to left, the current line bright and the next one coming in; for songs LRCLIB doesn't
   have, the music view shows just the visualizer. Simplified Chinese titles are also looked
   up in traditional characters.
@@ -261,9 +311,16 @@ Then:
 
 WinNotch collects nothing. Everything it reads stays on your PC, and it writes only
 `%APPDATA%\WinNotch\settings.ini` (your choices, and the paths of the files on the shelf). The one exception is lyrics, on unless you
-turn them off: while they're on, for each new song, its title, artist, album and length are sent to
-lrclib.net, and what comes back is kept in `%APPDATA%\WinNotch\lyrics`. The visualizer
-analyzes the sound in memory as it plays; nothing is recorded or saved.
+turn them off: while they're on, the AMLL TTML Database's list of songs is downloaded from GitHub
+(at most daily) and searched on your PC, and a song found there has its lyrics file downloaded
+from GitHub; for songs not found there, the title, artist, album and length are sent to
+lrclib.net. What comes back is kept in `%APPDATA%\WinNotch\lyrics`. The visualizer
+analyzes the sound in memory as it plays; nothing is recorded or saved. Which apps use the
+camera, microphone or location is read from Windows' own record of it; Claude Code's and
+Codex's state from the ends of their session logs in your user folder. Neither is kept or sent
+anywhere. With the Claude Code hooks on, Claude Code runs `WinNotch.exe --agent-hook`, which
+passes the event (the tool's name and a few words about it) to the running notch as a window
+message and exits; nothing is written to disk.
 
 Notifications to your phone are off until you pick a service in Settings → Phone. Then each
 new Windows notification (by default only while you're away) sends its app's name, title and,
@@ -282,12 +339,21 @@ Windows account (DPAPI).
 | `Activities.cs` | The live-activity framework: queue, priorities, crossfade, tint, the island |
 | `LiveActivities.cs` | The activities themselves (volume, charger, Bluetooth, alerts...) and their drawing |
 | `Audio.cs` | Core Audio: output volume and mute, input mute, default-device changes |
-| `Watchers.cs` | Brightness (WMI) and Bluetooth (WinRT device watcher) |
+| `Watchers.cs` | Brightness (WMI) and Bluetooth (WinRT device watcher), with connected devices' battery |
+| `Privacy.cs` | Camera, microphone and location in use (Windows' consent store, watched for changes): the popup, the dots |
+| `Screenshots.cs` | New screenshots in the Screenshots folder: the thumbnail popup, dragging out, keeping |
+| `Mixer.cs` | The volume mixer page: Core Audio sessions per app, sliders, mute, meters |
+| `Agents.cs` | Claude Code and Codex at work, from the ends of their session logs: the header group, the popups, the page of sessions |
+| `AgentHook.cs` | Claude Code's hooks for its permission prompts: adding them to its settings, and `--agent-hook`, which passes each to the notch |
 | `Media.cs` | Windows' media sessions: tracks, covers, timeline, play/pause/skip/seek |
 | `NowPlaying.cs` | The Media item, its controls and the song-change popup |
 | `MusicView.cs` | The music view and the Now Playing card: layout, growing over the charts, controls, seeking and volume |
 | `Lyrics.cs` | Synced lyrics: LRCLIB lookup, cache, LRC parsing, scrolling display |
+| `WordLyrics.cs` | Word-timed lyrics: the AMLL TTML Database's index, matching a song to it, TTML parsing |
 | `Visualizer.cs` | The visualizer: WASAPI loopback capture, FFT, and its styles |
+| `Immersive.cs` | Full screen music: the window and the WebView2 page in it, serving the page, sending it the track, lyrics and playback, and acting on its buttons |
+| `immersive/` | The full screen page itself (built into the exe): `index.html` (layout and styles) and `app.js` (the background shader, the two lyric looks and their springs, controls, visualizer) |
+| `lib/` | Microsoft's WebView2 SDK files (built into the exe and unpacked on first use), with their license |
 | `Shelf.cs` | The file shelf: dropping in, tiles with shell icons, dragging out, opening |
 | `Timer.cs` | The timer, Pomodoro and stopwatch: the page and its dial, the ring in the header, the chime |
 | `Terminal.cs` | The quick terminal: its window and the PowerShell session behind it |
@@ -296,7 +362,7 @@ Windows account (DPAPI).
 | `Sensors.cs` | CPU, GPU and disk sensors (NVML, GPU Engine and PhysicalDisk counters), and the ETW frame counter |
 | `Startup.cs` | Launch at login and the global shortcuts |
 | `SettingsWindow.cs` | The settings window |
-| `Record.cs` | `--record`: saving each frame for videos, and the demo lyrics and dial turn used in them |
+| `Record.cs` | `--record`: saving each frame for videos, and the demo lyrics, dial turn and tours used in them |
 | `build.ps1` | Builds `WinNotch.exe` with the system C# compiler |
 | `docs/` | Images for this README (made with `--snapshot`) |
 
@@ -307,14 +373,17 @@ Windows account (DPAPI).
 | `--bump`, `--auto`, `--notch`, `--charts` | Use that mode for this run, without saving it |
 | `--settings [general\|content\|activities\|music\|phone]` | Open the settings window at launch |
 | `--autostart on\|off` | Turn launch at login on or off, then exit |
+| `--claude-hook on\|off` | Add WinNotch's hooks to Claude Code's settings (or take them out), then exit; exit code 1 if its settings couldn't be changed |
 | `--detail` | Open the detail view after a few seconds and keep it open |
 | `--music` | Open the music view shortly after launch (as Ctrl+Alt+M does) |
 | `--timer [stopwatch\|laps\|turn\|open]` | Open the timer shortly after launch and start it (`stopwatch`: the stopwatch; `laps`: the stopwatch, taking nine laps; `turn`: turn the dial to 45 minutes first; `open`: just open the page) |
 | `--media-demo` | Use made-up players instead of the real ones (for screenshots) |
-| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `song`, `timer`; several, comma-separated, play one after another. With `--debug`, every frame's shape is logged |
+| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `song`, `timer`, `camera`, `inuse` (the camera and microphone as if in use, until the next real change), `lowbattery`, `agent`, `waiting`, `mixer`, `hookoffer`; several, comma-separated, play one after another. With `--debug`, every frame's shape is logged |
 | `--snapshot file.png` | Save just the notch (transparent background) once it settles, then exit |
 | `--record folder [seconds]` | Save every frame the notch draws (just the notch, transparent background) as PNGs named by the millisecond, for making videos; exit after the seconds (default 12). With `--media-demo` the demo song has lyrics |
 | `--demo` | Flip between bump and notch a few times |
+| `--hover` | Act as if the pointer came to rest on the notch 1.5 s after launch: it opens, then the charts do (for videos) |
+| `--tour grow\|shelf\|modes\|immersive\|interact\|agents [arg]` | Play a short scripted demo for videos: `agents` adds made-up Claude Code and Codex sessions (working, waiting, done) and opens their page; `grow` grows the music card into the music view and steps through the visualizer styles; `shelf` drops the files of the folder given onto the shelf in two batches; `modes` cycles through the modes; `immersive` takes the music view full screen, shows one lyric look and then the other, and goes back after the seconds given (default 12); `interact` tests the interactive popups with a made-up pointer (the image given as a screenshot: pointed at, kept on the shelf; then the volume popup clicked open into the mixer) and logs what happened |
 | `--debug` | Write `WinNotch.log` next to the exe |
 
 ## How it works
@@ -334,8 +403,12 @@ Windows account (DPAPI).
 ## Credits
 
 Inspired by [Bubble](https://github.com/Vasiniks/bubble) for macOS and
-[boring.notch](https://github.com/TheBoredTeam/boring.notch). The code here is WinNotch's own.
+[boring.notch](https://github.com/TheBoredTeam/boring.notch). The full screen lyrics take ideas
+(springs, the word-by-word light, the warped cover) from Apple Music,
+[AMLL](https://github.com/Steve-xmh/applemusic-like-lyrics) and
+[Folia](https://github.com/chthollyphile/folia-major). The code here is WinNotch's own.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The exe includes Microsoft's WebView2 SDK (`lib/`), under its own BSD-style
+license: [lib/WebView2-LICENSE.txt](lib/WebView2-LICENSE.txt).
