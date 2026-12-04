@@ -7,8 +7,8 @@
 //
 // Ctrl+Alt+N cycles: your default (Default or Auto) → Always open → Always open with charts →
 // back. In the always-open modes the notch is click-through, so it never blocks what's behind
-// it; hold Ctrl to use it. Pointed at, it says so in the island below itself, a slim opacity
-// slider comes out beside that island (the slider works without Ctrl), and held open with charts (or music) it fades
+// it; hold Ctrl to use it. Pointed at, its island comes out below it saying so, with an opacity
+// slider beside the words (the slider works without Ctrl), and held open with charts (or music) it fades
 // to 40% so what's under it shows through. The tray icon has the same menu, so settings stay reachable.
 
 using System;
@@ -115,161 +115,132 @@ namespace WinNotch
         // MARK: Pointed at while held open
 
         const int PeekOpacity = 40;     // percent, while held open with charts under the pointer
-        const double CtrlHintDelay = 0.25;
+        const double HintDelay = 0.2, HintLinger = 0.6;
+        const float HintW = 380f;       // the island's width: the hint, then the opacity slider
         float peek;                     // 0: as set, 1: faded to PeekOpacity (linear; eased when used)
         bool peekWanted;
-        double ctrlHintSince = -1;
-        bool ctrlHintShown;
+        double hintSince = -1, hintLeftAt = -1;
+        bool hintShown, barDragging;
+        RectangleF barTrack;            // the slider's track as last drawn (window pixels)
 
-        /// From Poll: in the always-open modes, pointing at the notch without Ctrl shows "hold
-        /// Ctrl" in the island below it, and with the charts or music held open fades the notch,
-        /// so what it covers shows through. Ctrl (or leaving) brings it back.
+        /// The hint's island is out (not some other activity's).
+        bool HintOnScreen
+        {
+            get { return hintShown && activity != null && activity.Key == "notch-hint" && islandMix > 0.9f && !island.IsEmpty; }
+        }
+
+        /// From Poll: in the always-open modes, pointing at the notch brings out its island:
+        /// "Hold Ctrl to use it", and beside that an opacity slider, which works without Ctrl.
+        /// With the charts or music held open the notch also fades while pointed at, so what it
+        /// covers shows through; Ctrl (or leaving) brings it back.
         void UpdatePinnedHover(bool inside, double now)
         {
             bool ctrl = (Native.GetAsyncKeyState(0x11) & 0x8000) != 0; // VK_CONTROL
             bool busy = pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging || shelfPress >= 0
-                || menu.Visible || fileDragOver || barDragging;
-            bool pointed = AlwaysOpen && inside && !ctrl && !busy;
-
-            // The slider: out while the pointer is on the notch or on it, a moment longer after.
+                || menu.Visible || fileDragOver;
             Point pointer = Cursor.Position;
-            bool onBar = barMix > 0.5f && !barRect.IsEmpty
-                && RectangleF.Inflate(barRect, 8 * scale, 8 * scale).Contains(pointer.X - origin.X, pointer.Y - origin.Y);
-            bool near = AlwaysOpen && (inside || onBar || barDragging) && !menu.Visible;
-            if (near) barLeftAt = -1;
-            else if (barWanted && barLeftAt < 0) barLeftAt = now;
-            bool bar = near || (barWanted && AlwaysOpen && now - barLeftAt < BarLinger);
-            if (bar != barWanted)
-            {
-                barWanted = bar;
-                if (bar) SizeCanvas(false); // room beside the notch
-                StartAnimation();
-            }
+            bool onIsland = HintOnScreen
+                && RectangleF.Inflate(island, 6 * scale, 6 * scale).Contains(pointer.X - origin.X, pointer.Y - origin.Y);
 
-            bool fade = pointed && dTarget > 0.5;
+            bool fade = AlwaysOpen && inside && !ctrl && !busy && !barDragging && dTarget > 0.5;
             if (fade != peekWanted)
             {
                 peekWanted = fade;
                 StartAnimation();
             }
 
-            if (pointed && ctrlHintSince < 0) ctrlHintSince = now;
-            if (!pointed) ctrlHintSince = -1;
-            bool hint = pointed && now - ctrlHintSince >= CtrlHintDelay;
-            if (hint == ctrlHintShown) return;
-            ctrlHintShown = hint;
-            if (!hint) { DismissActivity("ctrl-hint"); return; }
-            ShowActivity(new Activity
+            // Out after a moment on the notch; stays while the pointer is on it or on the island
+            // (on the way to the slider), and a moment after.
+            bool near = AlwaysOpen && !busy && (inside || onIsland || barDragging);
+            if (near)
             {
-                // The lowest priority and no time limit: any real activity goes first.
-                Key = "ctrl-hint", Priority = 0, Duration = 0, Width = CtrlHintW,
-                Draw = (l, r, b, a) =>
-                {
-                    float s = scale;
-                    int gap = (int)Math.Round(8 * s);
-                    int keyW = Measure("Ctrl", fontSmall) + (int)Math.Round(12 * s);
-                    int width = keyW + gap + Measure("Hold to use it", fontLabel);
-                    int x = (l + r - width) / 2;
-                    int keyH = (int)Math.Round(18 * s), y = (b - keyH) / 2;
-                    using (var path = RoundRect(new RectangleF(x + 0.5f, y + 0.5f, keyW - 1, keyH - 1), 4f * s))
-                    using (var pen = new Pen(Gray(170, a), 1f))
-                        cg.DrawPath(pen, path);
-                    PutText("Ctrl", fontSmall, 225, a, x + keyW / 2, b, 0, true);
-                    PutText("Hold to use it", fontLabel, 200, a, x + keyW + gap, b, -1, true);
-                },
-            });
+                hintLeftAt = -1;
+                if (hintSince < 0) hintSince = now;
+            }
+            else
+            {
+                hintSince = -1;
+                if (hintShown && hintLeftAt < 0) hintLeftAt = now;
+            }
+            bool hint = near ? hintShown || now - hintSince >= HintDelay : hintShown && AlwaysOpen && !busy && now - hintLeftAt < HintLinger;
+            if (hint == hintShown) return;
+            hintShown = hint;
+            if (!hint) { DismissActivity("notch-hint"); return; }
+            // The lowest priority and no time limit: any real activity goes first.
+            ShowActivity(new Activity { Key = "notch-hint", Priority = 0, Duration = 0, Width = HintW, Draw = DrawNotchHint });
         }
 
-        /// Eases the fade (0.18 s) and the slider (0.26 s) in and out. True when settled.
+        /// The island's content: a Ctrl key and "Hold to use it", a hairline, then the opacity
+        /// slider (a half-filled circle, the track with its knob, the percentage), in the same
+        /// style as the volume popup.
+        void DrawNotchHint(int l, int r, int b, float a)
+        {
+            float s = scale;
+            int x = l + (int)Math.Round(4 * s);
+            int keyW = Measure("Ctrl", fontSmall) + (int)Math.Round(12 * s), keyH = (int)Math.Round(18 * s), ky = (b - keyH) / 2;
+            using (var path = RoundRect(new RectangleF(x + 0.5f, ky + 0.5f, keyW - 1, keyH - 1), 4f * s))
+            using (var pen = new Pen(Gray(170, a), 1f))
+                cg.DrawPath(pen, path);
+            PutText("Ctrl", fontSmall, 225, a, x + keyW / 2, b, 0, true);
+            x = PutText("Hold to use it", fontLabel, 200, a, x + keyW + (int)Math.Round(8 * s), b, -1, true);
+
+            x += (int)Math.Round(14 * s);
+            using (var pen = new Pen(Gray(70, a), 1f))
+                cg.DrawLine(pen, x + 0.5f, b * 0.28f, x + 0.5f, b * 0.72f);
+            x += (int)Math.Round(14 * s);
+
+            // The opacity glyph: a circle, its left half filled.
+            float d = 12 * s, cy = b / 2f;
+            var dot = new RectangleF(x, cy - d / 2, d, d);
+            using (var pen = new Pen(Gray(220, a), 1.3f * s)) cg.DrawEllipse(pen, dot);
+            using (var half = new SolidBrush(Gray(220, a))) cg.FillPie(half, dot.X, dot.Y, d, d, 90, 180);
+            x += (int)Math.Ceiling(d) + (int)Math.Round(12 * s);
+
+            int valueRight = r - (int)Math.Round(4 * s);
+            int valueLeft = valueRight - Measure("100%", fontValue);
+            PutText(opacity + "%", fontValue, 255, a, valueRight, b, 1, true);
+            int trackRight = valueLeft - (int)Math.Round(12 * s);
+            if (trackRight - x < 30 * s) { barTrack = RectangleF.Empty; return; }
+            int th = Math.Max(3, (int)Math.Round(5 * s)), ty = (b - th) / 2;
+            var track = new RectangleF(x, ty, trackRight - x, th);
+            barTrack = new RectangleF(track.X, track.Y + rowOffset, track.Width, track.Height);
+            using (var back = new SolidBrush(Gray(60, a)))
+            using (var path = RoundRect(track, th / 2f))
+                cg.FillPath(back, path);
+            float level = opacity / 100f, fill = track.Width * level;
+            using (var brush = new SolidBrush(Dim(Color.White, a)))
+            using (var path = RoundRect(new RectangleF(track.X, track.Y, Math.Max(fill, th), th), th / 2f))
+                cg.FillPath(brush, path);
+            // The knob, so it reads as something to drag.
+            float k = 13 * s, kx = Math.Max(track.X, Math.Min(track.Right, track.X + fill)) - k / 2;
+            using (var knob = new SolidBrush(Gray(245, a))) cg.FillEllipse(knob, kx, cy - k / 2, k, k);
+        }
+
+        /// Eases the fade in and out (0.18 s). True when settled.
         bool StepPeek(double dt)
         {
             float goal = peekWanted ? 1 : 0, step = (float)(dt / 0.18);
             peek = goal > peek ? Math.Min(goal, peek + step) : Math.Max(goal, peek - step);
-            float barGoal = barWanted ? 1 : 0, barStep = (float)(dt / 0.26);
-            barMix = barGoal > barMix ? Math.Min(barGoal, barMix + barStep) : Math.Max(barGoal, barMix - barStep);
-            return peek == goal && barMix == barGoal;
+            return peek == goal;
         }
 
-        // MARK: The opacity slider
-
-        /// A small black capsule hanging below the notch beside the "Hold Ctrl" island, like a
-        /// second island: it fills from the bottom with the opacity, the number at its top, a
-        /// half-filled circle at its foot.
-        internal const float BarW = 26f, BarH = 96f, BarGap = 8f, BarTop = 4f;
-        const float CtrlHintW = 200f;
-        const double BarLinger = 0.6;
-        float barMix;                   // 0: in, 1: out (linear; eased when drawn)
-        bool barWanted, barDragging;
-        double barLeftAt = -1;
-        RectangleF barRect;             // where it's drawn this frame (window pixels), empty when in
-        RectangleF barTrack;            // its fill's extent
-
-        /// Draws it straight onto the window surface (outside the notch, where content isn't
-        /// copied). Part of the shape: redrawn when it moves or the opacity changes.
-        void DrawOpacityBar(Graphics g, float x0, float w, float h)
-        {
-            barRect = barTrack = RectangleF.Empty;
-            if (barMix <= 0.001f) return;
-            float s = scale, e = Smooth(barMix);
-            float bw = BarW * s, bh = BarH * s * (0.55f + 0.45f * e);
-            // Just right of the island (where the hint shows; a wider activity pushes it out),
-            // grown down from the notch's bottom edge.
-            float center = x0 + w / 2, anchor = center + CtrlHintW * s / 2;
-            if (!island.IsEmpty) anchor = Math.Max(anchor, island.Right);
-            var rect = new RectangleF(anchor + BarGap * s, h + BarTop * s * e, bw, bh);
-            if (rect.Right > canvasW - 2 || rect.Bottom > canvasH - 2) return;
-            barRect = rect;
-            using (var path = RoundRect(rect, bw / 2))
-            {
-                DrawShadow(g, path, e);
-                using (var fill = new SolidBrush(Color.FromArgb((int)(255 * e), 0, 0, 0))) g.FillPath(fill, path);
-            }
-            float a = Clamp01((barMix - 0.35f) / 0.65f);
-            if (a <= 0) return;
-            float inset = 4 * s;
-            var track = RectangleF.Inflate(rect, -inset, -inset);
-            track.Y += 13 * s; track.Height -= 13 * s; // the number sits above it
-            barTrack = track;
-            float level = opacity / 100f;
-            using (var path = RoundRect(track, track.Width / 2))
-            {
-                using (var back = new SolidBrush(Gray(40, a))) g.FillPath(back, path);
-                var clip = g.Clip;
-                g.SetClip(path);
-                float fh = track.Height * level;
-                using (var fill = new SolidBrush(Gray(236, a))) g.FillRectangle(fill, track.X, track.Bottom - fh, track.Width, fh);
-                g.Clip = clip;
-            }
-            // The opacity glyph: a circle, its left half filled, dark on the light fill.
-            float d = 8 * s, cx = track.X + track.Width / 2, cy = track.Bottom - track.Width / 2;
-            var dot = new RectangleF(cx - d / 2, cy - d / 2, d, d);
-            using (var pen = new Pen(Gray(level * track.Height > track.Width ? 30 : 200, a), 1.2f * s)) g.DrawEllipse(pen, dot);
-            using (var half = new SolidBrush(Gray(level * track.Height > track.Width ? 30 : 200, a))) g.FillPie(half, dot.X, dot.Y, d, d, 90, 180);
-            // The number, small, above the track.
-            var smoothing = g.TextRenderingHint;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            using (var font = new Font("Segoe UI Semibold", 9f * s, GraphicsUnit.Pixel))
-            using (var ink = new SolidBrush(Gray(225, a)))
-            using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-                g.DrawString(opacity.ToString(), font, ink, new RectangleF(rect.X, rect.Y + 2 * s, rect.Width, 15 * s), format);
-            g.TextRenderingHint = smoothing;
-        }
-
-        /// A press on the slider (it takes clicks without Ctrl, like the pin) sets the opacity
-        /// and keeps following the pointer until released.
+        /// A press on the island (it takes clicks without Ctrl, like the pin): on or near the
+        /// slider it sets the opacity and follows the pointer until released; elsewhere on the
+        /// island it does nothing.
         bool OnBarPress(Point point)
         {
-            if (barMix < 0.9f || barRect.IsEmpty || !RectangleF.Inflate(barRect, 4 * scale, 4 * scale).Contains(point)) return false;
+            if (!HintOnScreen || !island.Contains(point)) return false;
+            if (barTrack.IsEmpty || point.X < barTrack.X - 10 * scale || point.X > barTrack.Right + 10 * scale) return true;
             barDragging = true;
             Capture = true;
-            MoveBar(point.Y);
+            MoveBar(point.X);
             return true;
         }
 
-        void MoveBar(float y)
+        void MoveBar(float x)
         {
             if (barTrack.IsEmpty) return;
-            float f = (barTrack.Bottom - y) / barTrack.Height;
+            float f = (x - barTrack.X) / barTrack.Width;
             int value = Math.Max(30, Math.Min(100, (int)Math.Round(f * 100)));
             if (value == opacity) return;
             opacity = value;
@@ -299,12 +270,12 @@ namespace WinNotch
         void UpdateClickThrough()
         {
             bool ctrl = (Native.GetAsyncKeyState(0x11) & 0x8000) != 0; // VK_CONTROL
-            // The pin, the shelf's tray and the opacity slider always take clicks, so they work
+            // The pin, the shelf's tray and the hint's island (its slider) always take clicks, so they work
             // without Ctrl; and files dragged in from another app can be dropped on the shelf.
             Point pointer = Cursor.Position;
             var local = new Point(pointer.X - origin.X, pointer.Y - origin.Y);
             bool overButton = (!pinRect.IsEmpty && pinRect.Contains(local)) || (!shelfButton.IsEmpty && shelfButton.Contains(local))
-                || (barMix > 0.9f && !barRect.IsEmpty && RectangleF.Inflate(barRect, 4 * scale, 4 * scale).Contains(local));
+                || (HintOnScreen && island.Contains(local));
             bool buttonHeld = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0; // VK_LBUTTON
             bool fileComing = buttonHeld && (notchRect.Contains(pointer) || (dTarget > 0.5 && DetailRect().Contains(pointer)));
             bool through = AlwaysOpen && !ctrl && !overButton && !fileComing && !fileDragOver && !dragging && !seeking && !volumeDragging && !barDragging

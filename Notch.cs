@@ -511,8 +511,7 @@ namespace WinNotch
             }
             catch { dpiX = 96; }
             displayScale = dpiX / 96f;
-            // Below the tallest shape: the island, or the opacity slider beside it.
-            canvasH = (int)Math.Ceiling((2 * RowHeight + Math.Max(ExpandedH, MusicH) + Math.Max(IslandH, BarTop + BarH) + 8 + ShadowPad) * displayScale);
+            canvasH = (int)Math.Ceiling((2 * RowHeight + Math.Max(ExpandedH, MusicH) + IslandH + 8 + ShadowPad) * displayScale);
             canvasW = 0;
             groupX.Clear(); // pixel positions from another scale; they re-seed in place
             UpdateTargetWidth();
@@ -1325,7 +1324,7 @@ namespace WinNotch
                 // The shape and its shadow are only redrawn when they change: while just the
                 // content moves (a scrolling title, level bars), the last frame's are still there,
                 // since content is only ever copied inside the shape.
-                string shapeKey = string.Format(English, "{0} {1} {2} {3} {4} {5} {6} {7} {8} {9} {10}", w, h, rt, rb, shadow, background.ToArgb(), surfaceVersion, island, islandBackground.ToArgb(), barMix, opacity);
+                string shapeKey = string.Format(English, "{0} {1} {2} {3} {4} {5} {6} {7} {8}", w, h, rt, rb, shadow, background.ToArgb(), surfaceVersion, island, islandBackground.ToArgb());
                 if (shapeKey != lastShapeKey)
                 {
                     lastShapeKey = shapeKey;
@@ -1334,7 +1333,6 @@ namespace WinNotch
                     using (var fill = new SolidBrush(background)) g.FillPath(fill, path);
                     if (islandPath != null && islandBackground != background)
                         using (var fill = new SolidBrush(islandBackground)) g.FillPath(fill, islandPath);
-                    DrawOpacityBar(g, x0, w, h);
                     g.Flush(FlushIntention.Sync);
                 }
                 t1 = Stopwatch.GetTimestamp();
@@ -1834,7 +1832,7 @@ namespace WinNotch
             if (dragging) MoveDrag(e.X);
             if (seeking) MoveSeek(e.X);
             if (volumeDragging) MoveVolume(e.X);
-            if (barDragging) MoveBar(e.Y);
+            if (barDragging) MoveBar(e.X);
             OnCardPointerMove(e.Location);
             OnShelfPointerMove(e.Location);
         }
