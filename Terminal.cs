@@ -4,7 +4,8 @@
 // variables you set are still there next time. Commands run without a console of their own:
 // ordinary commands and scripts work, full-screen programs (an editor, ssh asking for a
 // password) don't. Ctrl+C stops what's running (by starting a fresh session in the same
-// folder), Ctrl+L clears, Up and Down go through the history.
+// folder), Ctrl+L clears, Up and Down go through the history. The session and whatever it
+// starts are in a job of their own, so stopping it (or WinNotch quitting) ends them all.
 
 using System;
 using System.Collections.Generic;
@@ -12,6 +13,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 
@@ -59,6 +61,7 @@ namespace WinNotch
         readonly List<string> history = new List<string>();
         int historyIndex;
         Process shell;
+        IntPtr job;
         string folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         bool busy;
         float dpi = 1;
@@ -206,9 +209,12 @@ namespace WinNotch
             };
             try
             {
-                shell = Process.Start(info);
-                shell.OutputDataReceived += (s, e) => { if (e.Data != null) Post(() => OnOutput(e.Data, false)); };
-                shell.ErrorDataReceived += (s, e) => { if (e.Data != null) Post(() => OnOutput(e.Data, true)); };
+                var started = Process.Start(info);
+                shell = started;
+                job = KillOnCloseJob(started);
+                // A stopped session's last lines are dropped, not mixed into the new one's.
+                started.OutputDataReceived += (s, e) => { if (e.Data != null) Post(() => { if (shell == started) OnOutput(e.Data, false); }); };
+                started.ErrorDataReceived += (s, e) => { if (e.Data != null) Post(() => { if (shell == started) OnOutput(e.Data, true); }); };
                 shell.BeginOutputReadLine();
                 shell.BeginErrorReadLine();
                 // Wide output (Get-Process tables) shouldn't be cut at 80 columns.
@@ -225,10 +231,43 @@ namespace WinNotch
 
         void StopShell()
         {
+            if (job != IntPtr.Zero) { CloseHandle(job); job = IntPtr.Zero; } // ends everything in it
             if (shell == null) return;
             try { if (!shell.HasExited) shell.Kill(); } catch { }
             shell.Dispose();
             shell = null;
+        }
+
+        // A job that ends its processes when its handle is closed. PowerShell goes in as soon as
+        // it starts, and what it runs (ping -t, a server) joins it, so Ctrl+C ends those too
+        // rather than leaving them running unseen.
+        [StructLayout(LayoutKind.Sequential)]
+        struct JobLimits
+        {
+            public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass, SchedulingClass;
+            public ulong ReadOperations, WriteOperations, OtherOperations, ReadBytes, WriteBytes, OtherBytes;
+            public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref JobLimits info, int size);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+        static IntPtr KillOnCloseJob(Process process)
+        {
+            IntPtr handle = CreateJobObject(IntPtr.Zero, null);
+            if (handle == IntPtr.Zero) return IntPtr.Zero;
+            var limits = new JobLimits { LimitFlags = 0x2000 }; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if (SetInformationJobObject(handle, 9, ref limits, Marshal.SizeOf(typeof(JobLimits))) && AssignProcessToJobObject(handle, process.Handle))
+                return handle;
+            Program.Log("terminal: no job (" + Marshal.GetLastWin32Error() + "); stopping ends PowerShell only");
+            CloseHandle(handle);
+            return IntPtr.Zero;
         }
 
         void Post(Action action)

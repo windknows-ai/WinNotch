@@ -83,14 +83,15 @@ namespace WinNotch
                 if (name.Trim().Length > 0) c.Skip.Add(name.Trim());
             config = c;
 
+            // Turned off and on again before the watching noticed (it may be mid-send): it just
+            // carries on.
             bool want = c.Service != PhoneService.Off;
+            running = want;
             if (want && (thread == null || !thread.IsAlive))
             {
-                running = true;
                 thread = new Thread(Watch) { IsBackground = true, Name = "phone relay" };
                 thread.Start();
             }
-            else if (!want) running = false;
         }
 
         /// "winnotch-" and 20 random hex digits: a topic name nobody will guess.
