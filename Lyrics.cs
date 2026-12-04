@@ -185,8 +185,10 @@ namespace WinNotch
         }
 
         static readonly Regex Stamp = new Regex(@"\[(\d+):(\d+(?:\.\d+)?)\]");
+        static readonly Regex WordStamp = new Regex(@"<\d+:\d+(?:\.\d+)?>");
 
-        /// LRC: "[01:23.45]text", several stamps per line allowed. Sorted by time.
+        /// LRC: "[01:23.45]text", several stamps per line allowed. Sorted by time. Enhanced
+        /// LRC's per-word stamps ("<01:23.45>word") are dropped: only whole lines are shown.
         public static LyricLine[] Parse(string lrc)
         {
             var lines = new List<LyricLine>();
@@ -195,7 +197,7 @@ namespace WinNotch
                 var matches = Stamp.Matches(raw);
                 if (matches.Count == 0) continue;
                 var last = matches[matches.Count - 1];
-                string text = raw.Substring(last.Index + last.Length).Trim();
+                string text = WordStamp.Replace(raw.Substring(last.Index + last.Length), "").Trim();
                 foreach (Match m in matches)
                 {
                     double time = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) * 60
@@ -238,6 +240,7 @@ namespace WinNotch
     {
         bool lyricsOn, lyricsInHeader;
         LyricLine[] lyrics;
+        bool lyricsMissing;           // looked up for lyricsKey and none found (or none reachable)
         string lyricsKey;
         int lyricIndex = -1;
         double lyricChanged = -10;
@@ -258,6 +261,7 @@ namespace WinNotch
             Program.Log("lyrics: " + (on ? "on" : "off"));
             lyricsKey = null;
             lyrics = null;
+            lyricsMissing = false;
             if (on) UpdateLyrics();
             StartAnimation();
         }
@@ -286,6 +290,7 @@ namespace WinNotch
             if (key == lyricsKey) return;
             lyricsKey = key;
             lyrics = null;
+            lyricsMissing = false;
             lyricIndex = -1;
             // Players update the title first and the length and album a moment later: wait
             // for them to settle, then look up what's there.
@@ -316,6 +321,7 @@ namespace WinNotch
                     {
                         if (lyricsKey != key) return; // the track changed meanwhile
                         lyrics = lines;
+                        lyricsMissing = lines == null;
                         lyricIndex = -1;
                         Program.Log("lyrics: " + (lines != null ? lines.Length + " lines" : "none"));
                         Render();
@@ -333,6 +339,16 @@ namespace WinNotch
                 var now = NowPlaying;
                 if (!lyricsOn || lyrics == null || now == null || !now.HasTrack) return null;
                 return TrackKey(now) == lyricsKey ? lyrics : null;
+            }
+        }
+
+        /// Lyrics are on, but none were found for the song playing.
+        bool LyricsMissing
+        {
+            get
+            {
+                var now = NowPlaying;
+                return lyricsOn && lyricsMissing && now != null && now.HasTrack && TrackKey(now) == lyricsKey;
             }
         }
 
@@ -366,12 +382,19 @@ namespace WinNotch
         }
 
         /// Three lines centered in r: the one before (dim), the current one, the next one (dim).
-        /// When a new line starts they slide up into place.
+        /// When a new line starts they slide up into place. With none found, a dim line says so.
         void DrawLyrics(RectangleF r, float alpha)
         {
             var lines = ShownLyrics;
-            if (lines == null) return;
             float s = scale;
+            if (lines == null)
+            {
+                if (!LyricsMissing) return;
+                int center = (int)Math.Round(r.Y + r.Height / 2), h = (int)Math.Round(10 * s);
+                PutText(Fit("Lyrics aren't available for this song right now", fontLabel, (int)Math.Round(r.Width)), fontLabel, 120, alpha,
+                    (int)Math.Round(r.X + r.Width / 2), center + h, 0, true, center - h);
+                return;
+            }
             int current = CurrentLyric(lines);
             float e = EaseOut((Now - lyricChanged) / 0.35);
             float step = 27 * s, mid = r.Y + r.Height / 2;

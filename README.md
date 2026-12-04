@@ -189,8 +189,9 @@ Notes:
 - 1% low is the average rate of the slowest 1% of frames over the last 10 seconds.
 - Lyrics: Windows' media sessions don't carry them, so they come from LRCLIB (lrclib.net) when
   **Show synced lyrics** is on in Settings → Music (off by default). Only time-synced lyrics
-  are used; songs LRCLIB doesn't have show none. Simplified Chinese titles are also looked up
-  in traditional characters.
+  are used (word-by-word timings are dropped; lines scroll whole); for songs LRCLIB doesn't
+  have, the music view says lyrics aren't available. Simplified Chinese titles are also looked
+  up in traditional characters.
 - The visualizer style is under Settings → Music or right-click → Show → Visualizer (or Off).
   It reads the sound only while it's on screen and something plays.
 - GPU voltage isn't shown: NVML doesn't provide it. Laptop GPUs usually don't report a fan.

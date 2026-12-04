@@ -287,7 +287,7 @@ namespace WinNotch
             // there's enough of it.
             const float TextW = 330f, VisGap = 28f;
             float visW = room - (TextW + VisGap) * s;
-            bool withLyrics = ShownLyrics != null;
+            bool withLyrics = ShownLyrics != null || LyricsMissing;
             if ((visualizer != VisualizerStyle.Off || withLyrics) && visW >= 140 * s)
             {
                 var vis = new RectangleF(x + (TextW + VisGap) * s, top + 8 * s, visW, panel - 16 * s);
