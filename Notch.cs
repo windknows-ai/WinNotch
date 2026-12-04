@@ -511,7 +511,8 @@ namespace WinNotch
             }
             catch { dpiX = 96; }
             displayScale = dpiX / 96f;
-            canvasH = (int)Math.Ceiling((2 * RowHeight + Math.Max(ExpandedH, MusicH) + IslandH + 8 + ShadowPad) * displayScale);
+            // Below the tallest shape: the island, or the opacity slider beside it.
+            canvasH = (int)Math.Ceiling((2 * RowHeight + Math.Max(ExpandedH, MusicH) + Math.Max(IslandH, BarTop + BarH) + 8 + ShadowPad) * displayScale);
             canvasW = 0;
             groupX.Clear(); // pixel positions from another scale; they re-seed in place
             UpdateTargetWidth();
@@ -585,8 +586,6 @@ namespace WinNotch
         {
             float extra = (detailWTarget - headerWTarget) * (float)Math.Max(dp, dTarget);
             float widest = Math.Max(notchWTarget, notchW) + Math.Max(0, extra);
-            // Held open: room for the opacity slider either side (the window stays centered).
-            if (AlwaysOpen) widest += 2 * (BarGap + BarW + ShadowPad);
             int needed = Math.Min(screen.Width, (int)Math.Ceiling((widest * 1.08f + 2 * ShadowPad) * scale));
             if (needed <= canvasW && (!allowShrink || needed > canvasW - 64)) return;
             canvasW = needed;
@@ -1335,7 +1334,7 @@ namespace WinNotch
                     using (var fill = new SolidBrush(background)) g.FillPath(fill, path);
                     if (islandPath != null && islandBackground != background)
                         using (var fill = new SolidBrush(islandBackground)) g.FillPath(fill, islandPath);
-                    DrawOpacityBar(g, x0, w);
+                    DrawOpacityBar(g, x0, w, h);
                     g.Flush(FlushIntention.Sync);
                 }
                 t1 = Stopwatch.GetTimestamp();

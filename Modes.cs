@@ -7,8 +7,8 @@
 //
 // Ctrl+Alt+N cycles: your default (Default or Auto) → Always open → Always open with charts →
 // back. In the always-open modes the notch is click-through, so it never blocks what's behind
-// it; hold Ctrl to use it. Pointed at, it says so below itself, a slim opacity slider floats
-// out beside it (that one works without Ctrl), and held open with charts (or music) it fades
+// it; hold Ctrl to use it. Pointed at, it says so in the island below itself, a slim opacity
+// slider comes out beside that island (the slider works without Ctrl), and held open with charts (or music) it fades
 // to 40% so what's under it shows through. The tray icon has the same menu, so settings stay reachable.
 
 using System;
@@ -162,7 +162,7 @@ namespace WinNotch
             ShowActivity(new Activity
             {
                 // The lowest priority and no time limit: any real activity goes first.
-                Key = "ctrl-hint", Priority = 0, Duration = 0, Width = 200,
+                Key = "ctrl-hint", Priority = 0, Duration = 0, Width = CtrlHintW,
                 Draw = (l, r, b, a) =>
                 {
                     float s = scale;
@@ -192,10 +192,12 @@ namespace WinNotch
 
         // MARK: The opacity slider
 
-        /// A small black capsule beside the notch, like a second island: it fills from the bottom
-        /// with the opacity, the number at its top, a half-filled circle at its foot.
-        internal const float BarW = 26f, BarH = 96f, BarGap = 10f, BarTop = 6f;
-        const double BarLinger = 0.45;
+        /// A small black capsule hanging below the notch beside the "Hold Ctrl" island, like a
+        /// second island: it fills from the bottom with the opacity, the number at its top, a
+        /// half-filled circle at its foot.
+        internal const float BarW = 26f, BarH = 96f, BarGap = 8f, BarTop = 4f;
+        const float CtrlHintW = 200f;
+        const double BarLinger = 0.6;
         float barMix;                   // 0: in, 1: out (linear; eased when drawn)
         bool barWanted, barDragging;
         double barLeftAt = -1;
@@ -204,14 +206,18 @@ namespace WinNotch
 
         /// Draws it straight onto the window surface (outside the notch, where content isn't
         /// copied). Part of the shape: redrawn when it moves or the opacity changes.
-        void DrawOpacityBar(Graphics g, float x0, float w)
+        void DrawOpacityBar(Graphics g, float x0, float w, float h)
         {
             barRect = barTrack = RectangleF.Empty;
             if (barMix <= 0.001f) return;
             float s = scale, e = Smooth(barMix);
             float bw = BarW * s, bh = BarH * s * (0.55f + 0.45f * e);
-            var rect = new RectangleF(x0 + w + BarGap * s * (0.4f + 0.6f * e), BarTop * s, bw, bh);
-            if (rect.Right > canvasW - 2) return;
+            // Just right of the island (where the hint shows; a wider activity pushes it out),
+            // grown down from the notch's bottom edge.
+            float center = x0 + w / 2, anchor = center + CtrlHintW * s / 2;
+            if (!island.IsEmpty) anchor = Math.Max(anchor, island.Right);
+            var rect = new RectangleF(anchor + BarGap * s, h + BarTop * s * e, bw, bh);
+            if (rect.Right > canvasW - 2 || rect.Bottom > canvasH - 2) return;
             barRect = rect;
             using (var path = RoundRect(rect, bw / 2))
             {

@@ -59,7 +59,7 @@ Rest the pointer on it for a moment and it drops open into live charts:
   In the always-open modes clicks pass through the notch to what's behind it (hold Ctrl to use
   it), and popups come out in a small island below the notch instead of replacing it. Pointing
   at the notch there says "Hold Ctrl" in that island and brings out a slim opacity slider beside
-  it (it works without Ctrl); with the charts or music held open, the notch also fades to 40%
+  the island (it works without Ctrl); with the charts or music held open, the notch also fades to 40%
   while the pointer is on it, so you can see what it covers.
 - **Three global shortcuts:** Ctrl+Alt+N cycles the modes; Ctrl+Alt+M shows only the music
   view; Ctrl+Alt+T opens the quick terminal. If another app already has one of them (and you
