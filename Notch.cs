@@ -42,9 +42,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyProduct("WinNotch")]
 [assembly: System.Reflection.AssemblyDescription("A notch for Windows")]
 [assembly: System.Reflection.AssemblyCopyright("MIT License")]
-[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.1.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.1")]
+[assembly: System.Reflection.AssemblyVersion("1.0.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.2.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.2")]
 
 namespace WinNotch
 {
@@ -293,7 +293,7 @@ namespace WinNotch
         // Text: GDI ClearType needs an opaque background, so content is drawn onto an opaque
         // black buffer (text with GDI, bars with GDI+), then copied into the notch with full
         // alpha. The notch is solid black there anyway, so the result is identical, only sharp.
-        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge, fontDial, fontDialSmall;
+        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge, fontDial, fontDialSmall, fontLyric;
         float fontScale;
         IntPtr dibBits;
         IntPtr contentDc, contentDib, contentOld, contentBits;
@@ -579,6 +579,7 @@ namespace WinNotch
                 fontBadge = MakeFont(7.5f, 700);
                 fontDial = MakeFont(21f, 300, true);
                 fontDialSmall = MakeFont(17f, 300, true);
+                fontLyric = MakeFont(15f, 600);
             }
 
         }
@@ -735,10 +736,10 @@ namespace WinNotch
 
         void DeleteFonts()
         {
-            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge, fontDial, fontDialSmall })
+            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge, fontDial, fontDialSmall, fontLyric })
                 if (font != IntPtr.Zero) Native.DeleteObject(font);
             measured.Clear(); // keyed by font handle, which may be reused
-            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = fontTitle = fontBody = fontSmall = pinFont = fontBadge = fontDial = fontDialSmall = IntPtr.Zero;
+            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = fontTitle = fontBody = fontSmall = pinFont = fontBadge = fontDial = fontDialSmall = fontLyric = IntPtr.Zero;
         }
 
         IntPtr CreateDib(out IntPtr bits)

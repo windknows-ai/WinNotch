@@ -287,12 +287,18 @@ namespace WinNotch
             // there's enough of it.
             const float TextW = 330f, VisGap = 28f;
             float visW = room - (TextW + VisGap) * s;
-            bool withLyrics = ShownLyrics != null || LyricsMissing;
+            bool withLyrics = ShownLyrics != null;
             if ((visualizer != VisualizerStyle.Off || withLyrics) && visW >= 140 * s)
             {
                 var vis = new RectangleF(x + (TextW + VisGap) * s, top + 8 * s, visW, panel - 16 * s);
-                DrawVisualizer(vis, now != null ? now.Accent : Color.White, alpha * (withLyrics ? 0.2f : 1), now != null && now.Playing);
-                if (withLyrics) DrawLyrics(vis, alpha);
+                if (withLyrics)
+                {
+                    // One line of lyrics along the bottom, level with the volume; the visualizer above.
+                    float lineH = 24 * s, lineY = bottom - 4 * s - lineH / 2;
+                    DrawLyrics(new RectangleF(vis.X, lineY, vis.Width, lineH), alpha);
+                    vis = RectangleF.FromLTRB(vis.Left, vis.Top, vis.Right, lineY - 8 * s);
+                }
+                DrawVisualizer(vis, now != null ? now.Accent : Color.White, alpha, now != null && now.Playing);
                 if (Now < visNameUntil)
                 {
                     // The style's name, for a moment after a click changed it.
@@ -340,7 +346,9 @@ namespace WinNotch
                 PutText(Clock(position), fontSmall, 135, alpha, x, timesBottom, -1, true, timesTop);
                 PutText("-" + Clock(duration - position), fontSmall, 135, alpha, end, timesBottom, 1, true, timesTop);
             }
-            if (timed && now.CanSeek)
+            // Draggable whenever there's a length: some players (QQ Music) say they can't seek and
+            // then do. One that really can't just keeps playing where it was.
+            if (timed)
             {
                 seekBar = new RectangleF(x, barY, room, barH);
                 AddHit(new RectangleF(x - 6 * s, barY - 8 * s, room + 12 * s, barH + 16 * s), BeginSeek, "seek");
@@ -365,7 +373,20 @@ namespace WinNotch
                 using (var path = RoundRect(new RectangleF(vx, volY - vh / 2, Math.Max(vh, vw * level), vh), vh / 2)) cg.FillPath(fill, path);
             volumeBar = new RectangleF(vx, volY - vh / 2, vw, vh);
             if (audio != null) AddHit(new RectangleF(vx - 6 * s, volY - 10 * s, vw + 12 * s, 20 * s), BeginVolume, "volume");
+
+            // Lyrics on or off, at the row's right end: lit on a soft disc when on, dim when off.
+            float lb = 26 * s, lx = end - lb, ly = volY - lb / 2;
+            if (lx > vx + vw + 12 * s)
+            {
+                if (lyricsOn)
+                    using (var disc = new SolidBrush(Gray(44, alpha))) cg.FillEllipse(disc, lx, ly, lb, lb);
+                PutColored(IconLyrics, iconFont, lyricsOn ? Color.FromArgb(240, 240, 240) : Color.FromArgb(120, 120, 120), alpha,
+                    (int)Math.Round(lx + lb / 2), (int)Math.Round(ly + lb / 2 + 8 * s), 0, (int)Math.Round(ly + lb / 2 - 8 * s));
+                AddHit(new RectangleF(lx - 4 * s, ly - 4 * s, lb + 8 * s, lb + 8 * s), pt => SetLyrics(!lyricsOn), "lyrics");
+            }
         }
+
+        const string IconLyrics = ""; // lines of text with a note: the same in Fluent and MDL2
 
         /// The Now Playing card among the charts: a small cover with the title and artist, a strip
         /// of the visualizer (or the progress, with it off) and the controls. A click on it (not on
@@ -603,7 +624,7 @@ namespace WinNotch
             var original = seekSource;
             seekSource = null;
             if (now != null && original != null && now.Id == original.Id && now.Title == original.Title
-                && now.Artist == original.Artist && now.Album == original.Album && now.CanSeek && now.Duration > TimeSpan.Zero)
+                && now.Artist == original.Artist && now.Album == original.Album && now.Duration > TimeSpan.Zero)
             {
                 var position = TimeSpan.FromSeconds(seekFraction * now.Duration.TotalSeconds);
                 Program.Log("media: seek to " + Clock(position));

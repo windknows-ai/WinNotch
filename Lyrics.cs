@@ -1,17 +1,18 @@
-// Synced lyrics, from LRCLIB (lrclib.net, a free, open lyrics database), when turned on in
-// Settings → Music. Windows' media sessions don't carry lyrics, so for each new track the
-// title, artist, album and length are sent to lrclib.net; that's the only network request
-// WinNotch makes, and only while lyrics are on. What comes back (or that nothing did) is kept in
-// %APPDATA%\WinNotch\lyrics, so a song is looked up once.
+// Synced lyrics, from LRCLIB (lrclib.net, a free, open lyrics database): on unless turned off
+// (the button in the music view, or Settings → Music). Windows' media sessions don't carry
+// lyrics, so for each new track the title, artist, album and length are sent to lrclib.net;
+// that's the only network request WinNotch makes, and only while lyrics are on. What comes back
+// (or that nothing did) is kept in %APPDATA%\WinNotch\lyrics, so a song is looked up once.
 //
 // Only time-synced lyrics are used: plain text can't follow the song.
 //
-// Shown in the music view (scrolling, over the visualizer), on the Now Playing card, and if
-// chosen, in place of the title in the header.
+// Shown in the music view (one line under the visualizer, scrolling right to left), on the
+// Now Playing card, and if chosen, in place of the title in the header.
 
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -61,7 +62,7 @@ namespace WinNotch
                 if (cached != NotFound)
                 {
                     var lines = Parse(cached);
-                    if (Fits(lines, seconds)) return lines;
+                    if (Fits(lines, seconds) && InTitlesLanguage(lines, title)) return lines;
                 }
                 else if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromDays(3)) return null;
             }
@@ -70,7 +71,7 @@ namespace WinNotch
             string lrc = Fetch(title, artist, album, seconds);
             if (lrc == null) return null; // a network error: try again next time
             var found = lrc.Length > 0 ? Parse(lrc) : null;
-            if (!Fits(found, seconds)) { found = null; lrc = ""; }
+            if (!Fits(found, seconds) || !InTitlesLanguage(found, title)) { found = null; lrc = ""; }
             if (file == null) return found;
             Directory.CreateDirectory(Folder);
             File.WriteAllText(file, lrc.Length > 0 ? lrc : NotFound, new UTF8Encoding(false));
@@ -83,11 +84,46 @@ namespace WinNotch
             return lines != null && (seconds <= 0 || lines[lines.Length - 1].Time <= seconds + 10);
         }
 
+        /// A song titled in Chinese, Japanese or Korean is sung in it: lyrics with little or none
+        /// of that script are someone's translation (LRCLIB has English ones), not these.
+        static bool InTitlesLanguage(LyricLine[] lines, string title)
+        {
+            if (lines == null || !HasCjk(title)) return true;
+            int text = 0, cjk = 0;
+            foreach (var line in lines)
+            {
+                if (line.Text.Length == 0) continue;
+                text++;
+                if (HasCjk(line.Text)) cjk++;
+            }
+            return text > 0 && cjk * 3 >= text;
+        }
+
+        /// Lines with words in them; an exact match with fewer is looked past.
+        const int FullLines = 20;
+
+        static int TextLines(LyricLine[] lines)
+        {
+            int count = 0;
+            if (lines != null) foreach (var line in lines) if (line.Text.Length > 0) count++;
+            return count;
+        }
+
+        static bool HasCjk(string text)
+        {
+            foreach (char c in text)
+                if ((c >= 0x3040 && c <= 0x30FF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF)
+                    || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0xF900 && c <= 0xFAFF)) return true;
+            return false;
+        }
+
         /// The synced lyrics as LRC text; "" if LRCLIB has none; null on a network error.
         static string Fetch(string title, string artist, string album, double seconds)
         {
             var json = new JavaScriptSerializer();
-            // An exact match first (it wants the length)...
+            // An exact match first (it wants the length); a thin one (a few lines, some entries
+            // are only the backing vocals) is kept only if the searches find nothing fuller.
+            string thin = "";
             if (seconds > 0)
             {
                 string exact = Get("get?track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(artist)
@@ -98,7 +134,11 @@ namespace WinNotch
                 {
                     var found = json.DeserializeObject(exact) as Dictionary<string, object>;
                     string synced = found != null && found.ContainsKey("syncedLyrics") ? found["syncedLyrics"] as string : null;
-                    if (!string.IsNullOrEmpty(synced)) return synced;
+                    if (!string.IsNullOrEmpty(synced) && InTitlesLanguage(Parse(synced), title))
+                    {
+                        if (TextLines(Parse(synced)) >= FullLines) return synced;
+                        thin = synced;
+                    }
                 }
             }
             // ...then searches, from strict to loose; the length keeps the wrong version out.
@@ -114,10 +154,11 @@ namespace WinNotch
             if (seconds > 0) queries.Add("q=" + Uri.EscapeDataString(clean + " " + artist));
             foreach (string query in queries)
             {
-                string found = Search(json, query, seconds);
-                if (found != "") return found; // lyrics, or null for a network error
+                string found = Search(json, query, seconds, title);
+                if (found == null) return thin.Length > 0 ? thin : null; // a network error
+                if (found != "") return TextLines(Parse(found)) >= TextLines(Parse(thin)) ? found : thin;
             }
-            return "";
+            return thin;
         }
 
         static readonly Regex Suffix = new Regex(@"\s*([\(\[（【][^\)\]）】]*[\)\]）】]|-\s*(live|remix|伴奏|现场|live version).*)\s*$", RegexOptions.IgnoreCase);
@@ -135,28 +176,31 @@ namespace WinNotch
             return clean;
         }
 
-        /// The synced lyrics of the best search result; "" if none; null on a network error.
-        static string Search(JavaScriptSerializer json, string query, double seconds)
+        /// The synced lyrics of the best search result in the title's language; "" if none; null
+        /// on a network error.
+        static string Search(JavaScriptSerializer json, string query, double seconds, string title)
         {
             string list = Get("search?" + query);
             if (list == null) return null;
             var results = list.Length > 0 ? json.DeserializeObject(list) as object[] : null;
             if (results == null) return "";
-            // The synced one closest in length (within 5 s when the length is known).
+            // The fullest synced one, then the closest in length (within 5 s when it's known).
             string best = "";
             double bestGap = double.MaxValue;
+            int bestLines = 0;
             foreach (var item in results)
             {
                 var result = item as Dictionary<string, object>;
                 if (result == null) continue;
                 string synced = result.ContainsKey("syncedLyrics") ? result["syncedLyrics"] as string : null;
-                if (string.IsNullOrEmpty(synced)) continue;
+                if (string.IsNullOrEmpty(synced) || !InTitlesLanguage(Parse(synced), title)) continue;
                 double length = 0;
                 if (result.ContainsKey("duration") && result["duration"] != null)
                     length = Convert.ToDouble(result["duration"], CultureInfo.InvariantCulture);
                 double gap = seconds > 0 && length > 0 ? Math.Abs(length - seconds) : 0;
                 if (seconds > 0 && length > 0 && gap > 5) continue;
-                if (gap < bestGap) { bestGap = gap; best = synced; }
+                int lines = TextLines(Parse(synced));
+                if (lines > bestLines || (lines == bestLines && gap < bestGap)) { bestLines = lines; bestGap = gap; best = synced; }
             }
             return best;
         }
@@ -240,7 +284,6 @@ namespace WinNotch
     {
         bool lyricsOn, lyricsInHeader;
         LyricLine[] lyrics;
-        bool lyricsMissing;           // looked up for lyricsKey and none found (or none reachable)
         string lyricsKey;
         int lyricIndex = -1;
         double lyricChanged = -10;
@@ -250,18 +293,19 @@ namespace WinNotch
 
         void LoadLyrics()
         {
-            lyricsOn = Settings.Get("lyrics") == "on";
+            // On by default. "off" is turned off; so is the empty value older versions saved for it.
+            string saved = Settings.Get("lyrics");
+            lyricsOn = saved == null || saved == "on";
             lyricsInHeader = Settings.Get("lyricsHeader") == "on";
         }
 
         internal void SetLyrics(bool on)
         {
             lyricsOn = on;
-            Settings.Set("lyrics", on ? "on" : "");
+            Settings.Set("lyrics", on ? "on" : "off");
             Program.Log("lyrics: " + (on ? "on" : "off"));
             lyricsKey = null;
             lyrics = null;
-            lyricsMissing = false;
             if (on) UpdateLyrics();
             StartAnimation();
         }
@@ -293,13 +337,11 @@ namespace WinNotch
                 // The made-up songs: the first has lyrics of its own, nothing is looked up.
                 lyricsKey = key;
                 lyrics = now.Id == "demo.music" ? DemoLyrics() : null;
-                lyricsMissing = lyrics == null;
                 lyricIndex = -1;
                 return;
             }
             lyricsKey = key;
             lyrics = null;
-            lyricsMissing = false;
             lyricIndex = -1;
             // Players update the title first and the length and album a moment later: wait
             // for them to settle, then look up what's there.
@@ -330,7 +372,6 @@ namespace WinNotch
                     {
                         if (lyricsKey != key) return; // the track changed meanwhile
                         lyrics = lines;
-                        lyricsMissing = lines == null;
                         lyricIndex = -1;
                         Program.Log("lyrics: " + (lines != null ? lines.Length + " lines" : "none"));
                         Render();
@@ -348,16 +389,6 @@ namespace WinNotch
                 var now = NowPlaying;
                 if (!lyricsOn || lyrics == null || now == null || !now.HasTrack) return null;
                 return TrackKey(now) == lyricsKey ? lyrics : null;
-            }
-        }
-
-        /// Lyrics are on, but none were found for the song playing.
-        bool LyricsMissing
-        {
-            get
-            {
-                var now = NowPlaying;
-                return lyricsOn && lyricsMissing && now != null && now.HasTrack && TrackKey(now) == lyricsKey;
             }
         }
 
@@ -390,40 +421,76 @@ namespace WinNotch
             return i >= 0 && lines[i].Text.Length > 0 ? lines[i].Text : null;
         }
 
-        /// Three lines centered in r: the one before (dim), the current one, the next one (dim).
-        /// When a new line starts they slide up into place. With none found, a dim line says so.
+        // The lyrics laid out end to end on one long line, for the ticker: where each starts.
+        LyricLine[] tickerLines;
+        IntPtr tickerFont;
+        float tickerScale;
+        int[] tickerStarts;
+
+        /// One line of lyrics in r, KTV style: every line of the song end to end, scrolling right
+        /// to left so that each passes a point near the left as it's sung. The current line is
+        /// bright, the one before and the ones to come dim, so the next is always in view.
         void DrawLyrics(RectangleF r, float alpha)
         {
             var lines = ShownLyrics;
+            if (lines == null || lines.Length == 0) return;
             float s = scale;
-            if (lines == null)
+            int n = lines.Length, gap = (int)Math.Round(40 * s);
+            if (tickerLines != lines || tickerFont != fontLyric || tickerScale != s)
             {
-                if (!LyricsMissing) return;
-                int center = (int)Math.Round(r.Y + r.Height / 2), h = (int)Math.Round(10 * s);
-                PutText(Fit("Lyrics aren't available for this song right now", fontLabel, (int)Math.Round(r.Width)), fontLabel, 120, alpha,
-                    (int)Math.Round(r.X + r.Width / 2), center + h, 0, true, center - h);
-                return;
+                tickerStarts = new int[n + 1];
+                for (int k = 0; k < n; k++) tickerStarts[k + 1] = tickerStarts[k] + Measure(LyricText(lines[k]), fontLyric) + gap;
+                tickerLines = lines;
+                tickerFont = fontLyric;
+                tickerScale = s;
             }
+            int[] starts = tickerStarts;
+
+            // How far along the long line we are: the current line moves its own length (and the
+            // gap) in the time until the next one starts. The last one goes at a reading pace;
+            // before the first, it waits a little way in and then comes along at its speed.
             int current = CurrentLyric(lines);
-            float e = EaseOut((Now - lyricChanged) / 0.35);
-            float step = 27 * s, mid = r.Y + r.Height / 2;
-            int width = (int)Math.Round(r.Width);
-            for (int k = current - 2; k <= current + 2; k++)
+            double t = NowPlaying.PositionNow.TotalSeconds + 0.25;
+            double reading = 45 * s; // pixels a second
+            double p;
+            if (current < 0)
             {
-                if (k < 0 || k >= lines.Length) continue;
-                float y = mid + (k - current) * step + (1 - e) * step;
-                if (y < r.Y - step / 2 || y > r.Bottom + step / 2) continue;
-                bool isCurrent = k == current;
-                bool wasCurrent = k == current - 1;
-                // The current line brightens as it arrives; the one before dims as it leaves.
-                int brightness = isCurrent ? (int)(150 + 105 * e) : wasCurrent ? (int)(255 - 105 * e) : 150;
-                float fade = Math.Max(0, 1 - Math.Abs(y - mid) / (step * 3f));
-                string text = lines[k].Text.Length > 0 ? lines[k].Text : "♪";
-                var font = isCurrent ? fontBody : fontLabel;
-                int half = (int)Math.Round(10 * s);
-                PutText(Fit(text, font, width), font, brightness, alpha * fade, (int)Math.Round(r.X + r.Width / 2),
-                    (int)Math.Round(y) + half, 0, true, (int)Math.Round(y) - half);
+                double speed = n > 1 ? (starts[1] - starts[0]) / Math.Max(0.5, lines[1].Time - lines[0].Time) : reading;
+                p = Math.Max(-r.Width * 0.45, -(lines[0].Time - t) * speed);
             }
+            else
+            {
+                int length = starts[current + 1] - starts[current];
+                double span = current + 1 < n ? lines[current + 1].Time - lines[current].Time : length / reading;
+                p = starts[current] + length * Math.Max(0, Math.Min(1, (t - lines[current].Time) / Math.Max(0.5, span)));
+            }
+
+            float e = EaseOut((Now - lyricChanged) / 0.35);
+            int anchor = (int)Math.Round(r.X + r.Width * 0.2f);
+            int top = (int)Math.Round(r.Y), bottom = (int)Math.Round(r.Bottom);
+            int left = (int)Math.Floor(r.Left), right = (int)Math.Ceiling(r.Right);
+            cg.Flush(FlushIntention.Sync);
+            Native.IntersectClipRect(contentDc, left, top + rowOffset, right, bottom + rowOffset);
+            for (int k = 0; k < n; k++)
+            {
+                int x = anchor + (int)Math.Round(starts[k] - p);
+                if (x >= right) break;
+                if (x + starts[k + 1] - starts[k] - gap <= left) continue;
+                // The current line brightens as it arrives; the one before dims as it leaves.
+                int brightness = k == current ? (int)(120 + 135 * e) : k == current - 1 ? (int)(255 - 135 * e) : 120;
+                PutText(LyricText(lines[k]), fontLyric, brightness, alpha, x, bottom, -1, true, top);
+            }
+            Native.SelectClipRgn(contentDc, IntPtr.Zero);
+
+            // Soft edges where the line runs out of room.
+            int fade = (int)Math.Round(28 * s);
+            var background = NotchBackground();
+            using (var l = new LinearGradientBrush(new Rectangle(left - 1, top, fade + 1, bottom - top), background, Color.FromArgb(0, background), LinearGradientMode.Horizontal))
+                cg.FillRectangle(l, left, top, fade, bottom - top);
+            using (var rr = new LinearGradientBrush(new Rectangle(right - fade, top, fade + 1, bottom - top), Color.FromArgb(0, background), background, LinearGradientMode.Horizontal))
+                cg.FillRectangle(rr, right - fade, top, fade, bottom - top);
         }
+
+        static string LyricText(LyricLine line) { return line.Text.Length > 0 ? line.Text : "♪"; }
     }
 }

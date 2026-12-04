@@ -198,9 +198,11 @@ Notes:
 - CPU temperature is the hottest ACPI thermal zone, which follows the CPU on laptops.
 - 1% low is the average rate of the slowest 1% of frames over the last 10 seconds.
 - Lyrics: Windows' media sessions don't carry them, so they come from LRCLIB (lrclib.net) when
-  **Show synced lyrics** is on in Settings → Music (off by default). Only time-synced lyrics
-  are used (word-by-word timings are dropped; lines scroll whole); for songs LRCLIB doesn't
-  have, the music view says lyrics aren't available. Simplified Chinese titles are also looked
+  they're on: the lyrics button in the music view (by the volume) turns them on and off, as
+  does **Show synced lyrics** in Settings → Music (on by default). Only time-synced lyrics
+  are used (word-by-word timings are dropped). They run along one line under the visualizer,
+  right to left, the current line bright and the next one coming in; for songs LRCLIB doesn't
+  have, the music view shows just the visualizer. Simplified Chinese titles are also looked
   up in traditional characters.
 - The visualizer style is under Settings → Music or right-click → Show → Visualizer (or Off).
   It reads the sound only while it's on screen and something plays.
@@ -258,8 +260,8 @@ Then:
 ## Privacy
 
 WinNotch collects nothing. Everything it reads stays on your PC, and it writes only
-`%APPDATA%\WinNotch\settings.ini` (your choices, and the paths of the files on the shelf). The one exception is lyrics, off unless you
-turn them on: then, for each new song, its title, artist, album and length are sent to
+`%APPDATA%\WinNotch\settings.ini` (your choices, and the paths of the files on the shelf). The one exception is lyrics, on unless you
+turn them off: while they're on, for each new song, its title, artist, album and length are sent to
 lrclib.net, and what comes back is kept in `%APPDATA%\WinNotch\lyrics`. The visualizer
 analyzes the sound in memory as it plays; nothing is recorded or saved.
 
