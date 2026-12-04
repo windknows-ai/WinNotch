@@ -339,7 +339,7 @@ namespace WinNotch
             menu.Opening += delegate { RefreshDisplayMenu(); };
         }
 
-        /// Once a second: readings, history, the charger and alerts, and a redraw while open.
+        /// Once a second: readings, history, the charger, and a redraw while open.
         void MetricsTick()
         {
             SampleMetrics();
@@ -348,7 +348,6 @@ namespace WinNotch
             if (frames.Running) frames.Read(AppProcesses(), out fps, out fpsLow);
             RecordHistory();
             CheckCharger();
-            CheckAlerts();
             // Settled: nothing animating, or only an alert's pulse with the shape at rest.
             bool settledForSnapshot = !animating
                 || ((activityMix >= 1 || islandMix >= 1) && Math.Abs(p - target) < 0.001 && Math.Abs(notchW - notchWTarget) < 0.1f);

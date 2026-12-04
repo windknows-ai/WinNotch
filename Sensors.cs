@@ -44,7 +44,7 @@ namespace WinNotch
         /// Items currently shown (Item flags) and whether the notch is open.
         public volatile int Needed;
         public volatile bool Open;
-        /// Read the GPU even while the notch is closed for chart history or temperature alerts.
+        /// Read the GPU even while the notch is closed for chart history.
         public volatile bool GpuAlways;
 
         readonly AutoResetEvent wake = new AutoResetEvent(false);

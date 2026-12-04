@@ -559,7 +559,6 @@ namespace WinNotch
 // MARK: Activities
 
         readonly List<KeyValuePair<LiveKind, CheckBox>> liveBoxes = new List<KeyValuePair<LiveKind, CheckBox>>();
-        NumericUpDown batteryLimit;
         CheckBox gpuBackgroundBox;
 
         void BuildActivities(Panel page)
@@ -587,51 +586,12 @@ namespace WinNotch
             }
             y += S(14);
 
-            var alerts = Check(page, "Low battery", S(24), y);
-            alerts.Font = new Font("Segoe UI Semibold", 9.75f);
-            alerts.CheckedChanged += delegate { if (!loading) notch.SetLive(LiveKind.Alerts, alerts.Checked); UpdateAlertFields(); };
-            liveBoxes.Add(new KeyValuePair<LiveKind, CheckBox>(LiveKind.Alerts, alerts));
-            y += S(30);
-            batteryLimit = LimitRow(page, "Battery below", "%", 5, 50, ref y);
-            y += S(10);
             gpuBackgroundBox = Check(page, "Watch the GPU in the background", S(24), y);
             gpuBackgroundBox.Font = new Font("Segoe UI Semibold", 9.75f);
-            gpuBackgroundBox.CheckedChanged += delegate { SaveAlerts(); };
+            gpuBackgroundBox.CheckedChanged += delegate { if (!loading) notch.SetGpuBackground(gpuBackgroundBox.Checked); };
             y += S(28);
             var gpuNote = Label(page, "Records the GPU chart while the notch is closed. This can keep a laptop's GPU awake.", S(44), y);
             gpuNote.ForeColor = Muted;
-        }
-
-        NumericUpDown LimitRow(Panel page, string label, string unit, int min, int max, ref int y)
-        {
-            Label(page, label, S(44), y + S(3));
-            var box = new NumericUpDown
-            {
-                Bounds = new Rectangle(S(190), y, S(64), S(26)),
-                Minimum = min,
-                Maximum = max,
-                BackColor = Field,
-                ForeColor = Color.White,
-                BorderStyle = BorderStyle.FixedSingle,
-                TextAlign = HorizontalAlignment.Center,
-            };
-            box.ValueChanged += delegate { SaveAlerts(); };
-            page.Controls.Add(box);
-            Label(page, unit, S(262), y + S(3));
-            y += S(32);
-            return box;
-        }
-
-        void SaveAlerts()
-        {
-            if (loading) return;
-            notch.SetAlerts((int)batteryLimit.Value, gpuBackgroundBox.Checked);
-        }
-
-        void UpdateAlertFields()
-        {
-            bool on = (notch.Live & LiveKind.Alerts) != 0;
-            batteryLimit.Enabled = on;
         }
 
         // MARK: Reading the notch's state
@@ -686,9 +646,7 @@ namespace WinNotch
                 resetButton.Enabled = notch.Arranged;
 
                 foreach (var pair in liveBoxes) pair.Value.Checked = (notch.Live & pair.Key) != 0;
-                batteryLimit.Value = Math.Max(batteryLimit.Minimum, Math.Min(batteryLimit.Maximum, notch.AlertBattery));
                 gpuBackgroundBox.Checked = notch.GpuBackground;
-                UpdateAlertFields();
                 ReloadPhone();
             }
             finally { loading = false; }

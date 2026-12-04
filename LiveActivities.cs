@@ -1,10 +1,10 @@
 // The live activities WinNotch shows on its own: volume, brightness, charger plugged in or out,
-// Bluetooth devices connecting, Caps Lock, microphone mute, and a low-battery alert. Each can be
+// Bluetooth devices connecting, Caps Lock and microphone mute. Each can be
 // turned off in Settings → Activities.
 //
 // Volume, brightness, Caps Lock and the microphone are "realtime": shown right away or not at
 // all (their clock runs even while the pointer holds the notch open). Charging, Bluetooth and
-// the battery alert wait their turn and get their full time on screen.
+// song changes wait their turn and get their full time on screen.
 
 using System;
 using System.Drawing;
@@ -18,14 +18,14 @@ namespace WinNotch
     enum LiveKind
     {
         None = 0,
-        Volume = 1, Brightness = 2, Charging = 4, Bluetooth = 8, CapsLock = 16, Microphone = 32, Alerts = 64, Media = 128,
-        All = Volume | Brightness | Charging | Bluetooth | CapsLock | Microphone | Alerts | Media,
+        // 64 was the low-battery alert (removed); LoadLiveSettings drops it from old settings.
+        Volume = 1, Brightness = 2, Charging = 4, Bluetooth = 8, CapsLock = 16, Microphone = 32, Media = 128,
+        All = Volume | Brightness | Charging | Bluetooth | CapsLock | Microphone | Media,
     }
 
     sealed partial class NotchWindow
     {
         LiveKind live = LiveKind.All;
-        int alertBattery = 20;
         bool gpuBackground;
 
         AudioWatcher audio;
@@ -40,9 +40,6 @@ namespace WinNotch
         bool btConnected;
         int btBattery = -1;
 
-        // The battery alert: armed again once the charge is a few percent back up (or charging).
-        bool batteryAlerted, batteryCritical;
-
         // Fluent / MDL2 icon glyphs.
         const string IconMute = "", IconVolume0 = "", IconVolume1 = "", IconVolume2 = "", IconVolume3 = "";
         const string IconBrightness = "", IconBolt = "", IconBluetooth = "";
@@ -52,16 +49,21 @@ namespace WinNotch
         static readonly Color Blue = Color.FromArgb(70, 155, 255), Amber = Color.FromArgb(255, 172, 60);
 
         internal LiveKind Live { get { return live; } }
-        internal int AlertBattery { get { return alertBattery; } }
         internal bool GpuBackground { get { return gpuBackground; } }
         bool LiveOn(LiveKind kind) { return (live & kind) != 0; }
 
         void LoadLiveSettings()
         {
-            LiveKind saved;
-            if (Enum.TryParse(Settings.Get("live"), out saved)) live = saved;
-            int value;
-            if (int.TryParse(Settings.Get("alertBattery"), out value)) alertBattery = value;
+            // Older settings may name "Alerts", which no longer exists: leave it out.
+            string text = Settings.Get("live");
+            if (text != null)
+            {
+                var names = new System.Collections.Generic.List<string>();
+                foreach (string name in text.Split(','))
+                    if (name.Trim() != "Alerts") names.Add(name.Trim());
+                LiveKind saved;
+                if (Enum.TryParse(string.Join(", ", names.ToArray()), out saved)) live = saved & LiveKind.All;
+            }
             gpuBackground = Settings.Get("gpuBackground") == "true";
         }
 
@@ -72,11 +74,9 @@ namespace WinNotch
             UpdateSensorNeeds();
         }
 
-        internal void SetAlerts(int batteryLimit, bool watchGpu)
+        internal void SetGpuBackground(bool watchGpu)
         {
-            alertBattery = batteryLimit;
             gpuBackground = watchGpu;
-            Settings.Set("alertBattery", batteryLimit.ToString());
             Settings.Set("gpuBackground", watchGpu ? "true" : "false");
             UpdateSensorNeeds();
             sensors.Poke();
@@ -244,35 +244,6 @@ namespace WinNotch
             });
         }
 
-        /// From the metrics tick: the battery against its limit.
-        void CheckAlerts()
-        {
-            if (!LiveOn(LiveKind.Alerts)) return;
-            if (battery < 0) return;
-            if (charging || battery > alertBattery + 3) { batteryAlerted = batteryCritical = false; return; }
-            int critical = Math.Max(5, alertBattery / 2);
-            if (battery <= critical && !batteryCritical) { batteryCritical = batteryAlerted = true; ShowBatteryAlert(true); }
-            else if (battery <= alertBattery && !batteryAlerted) { batteryAlerted = true; ShowBatteryAlert(false); }
-        }
-
-        /// shown: the charge to show (the sample activity's), else the battery's own.
-        void ShowBatteryAlert(bool critical, int shown = -1)
-        {
-            ShowActivity(new Activity
-            {
-                Key = "alert-battery", Priority = 3, Duration = 6, Width = 270, Tint = critical ? Red : Amber,
-                Draw = (l, r, b, a) =>
-                {
-                    float s = scale;
-                    int x = l + (int)Math.Round(4 * s);
-                    int charge = shown >= 0 ? shown : battery;
-                    x = BatteryGlyph(x, b, a, Color.White, false, charge) + (int)Math.Round(10 * s);
-                    x = PutText("Battery " + charge + "%", fontValue, 255, a, x, b, -1, true);
-                    PutColored(critical ? "Plug in now" : "Plug in soon", fontLabel, Color.FromArgb(255, 220, 200), a, r - (int)Math.Round(4 * s), b, 1);
-                },
-            });
-        }
-
         // MARK: Drawing
 
         /// Icon, a level bar across the middle, and the value at the right (volume, brightness).
@@ -296,7 +267,7 @@ namespace WinNotch
                     cg.FillPath(brush, path);
         }
 
-        /// Icon, a title, and a status at the right (microphone, Bluetooth, alerts).
+        /// Icon, a title, and a status at the right (microphone, Bluetooth).
         void DrawLine(string icon, Color iconColor, string title, string status, Color statusColor, int l, int r, int b, float a)
         {
             float s = scale;
@@ -345,9 +316,8 @@ namespace WinNotch
         }
 
         /// The header's battery shape at x, filled to the charge. right: x is its right edge.
-        int BatteryGlyph(int x, int bottom, float alpha, Color level, bool right, int charge = -1)
+        int BatteryGlyph(int x, int bottom, float alpha, Color level, bool right)
         {
-            if (charge < 0) charge = battery;
             float s = scale;
             int bw = (int)Math.Round(22 * s), bh = (int)Math.Round(11 * s);
             int nubW = Math.Max(2, (int)Math.Round(1.6 * s)), nubH = (int)Math.Round(bh * 0.4);
@@ -358,7 +328,7 @@ namespace WinNotch
             using (var nub = new SolidBrush(Gray(150, alpha)))
                 cg.FillRectangle(nub, bx + bw + 1, by + (bh - nubH) / 2, nubW, nubH);
             int inset = 2;
-            int fw = Math.Max(1, (int)Math.Round((bw - 2 * inset) * Math.Max(0, charge) / 100.0));
+            int fw = Math.Max(1, (int)Math.Round((bw - 2 * inset) * Math.Max(0, battery) / 100.0));
             using (var brush = new SolidBrush(Dim(level, alpha)))
             using (var bar = RoundRect(new RectangleF(bx + inset, by + inset, fw, bh - 2 * inset), 1.2f * s))
                 cg.FillPath(brush, bar);
@@ -393,7 +363,6 @@ namespace WinNotch
                 case "caps": ShowCaps(true); break; // as if switched on; the real key isn't touched
                 case "mic": OnMicMute(true); break;
                 case "song": if (NowPlaying != null) ShowSongActivity(NowPlaying); break;
-                case "battery": ShowBatteryAlert(false, 18); break;
                 case "timer": StartTimer(); PhaseEnded(true); break; // a Pomodoro focus phase ending
                 default: ShowMessage("test", "Live activities", "work", 3); break;
             }

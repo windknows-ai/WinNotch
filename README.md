@@ -53,7 +53,7 @@ Rest the pointer on it for a moment and it drops open into live charts:
 - **Bars or rings** for usage meters.
 - **Live activities:** the notch pops up on its own for a moment when the volume or
   brightness changes, the song changes, the charger is plugged in or out, a Bluetooth device
-  connects, Caps Lock or the microphone mute is switched, and when the battery runs low.
+  connects, or Caps Lock or the microphone mute is switched.
 - **Five modes:** opens when pointed at (default); Auto; always open; always open with charts;
   always open with music.
   In the always-open modes clicks pass through the notch to what's behind it (hold Ctrl to use
@@ -79,7 +79,7 @@ Rest the pointer on it for a moment and it drops open into live charts:
 
 ![A popup in the island below an always-open notch](docs/island.png)
 
-![Live activities: volume, charging, Bluetooth, Caps Lock, microphone, low battery](docs/activities.png)
+![Live activities: volume, charging, Bluetooth, Caps Lock, microphone, on battery](docs/activities.png)
 
 ## Requirements
 
@@ -95,7 +95,7 @@ WinNotch is built with the C# compiler that ships with Windows. Get the code wit
 without it: **Code → Download ZIP** on GitHub, then extract it. In PowerShell, in that folder:
 
 ```powershell
-git clone https://github.com/<you>/WinNotch.git   # or extract the ZIP instead
+git clone https://github.com/windknows-ai/WinNotch.git   # or extract the ZIP instead
 cd WinNotch
 .\build.ps1 run
 ```
@@ -174,7 +174,6 @@ greyed out with the reason.
 | Bluetooth | Device name, and its battery when Windows knows it | A WinRT device watcher over paired devices |
 | Caps Lock | On or off | Keyboard state |
 | Microphone | Muted or on | Core Audio mute notifications of the default input |
-| Low battery | The notch (or the island) pulses amber, then red when it's nearly empty | Battery below a limit (default 20%), on battery power |
 
 Volume, brightness, Caps Lock and the microphone show right away or not at all; the others wait
 their turn if something else is on screen.
@@ -294,7 +293,7 @@ Windows account (DPAPI).
 | `--music` | Open the music view shortly after launch (as Ctrl+Alt+M does) |
 | `--timer` | Open the timer shortly after launch and start it |
 | `--media-demo` | Use made-up players instead of the real ones (for screenshots) |
-| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `battery`, `song`, `timer`. With `--debug`, every frame's shape is logged |
+| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `song`, `timer`. With `--debug`, every frame's shape is logged |
 | `--snapshot file.png` | Save just the notch (transparent background) once it settles, then exit |
 | `--demo` | Flip between bump and notch a few times |
 | `--debug` | Write `WinNotch.log` next to the exe |
