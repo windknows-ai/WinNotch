@@ -42,7 +42,8 @@ Rest the pointer on it for a moment and it drops open into live charts:
 - **Quick terminal:** Ctrl+Alt+T drops a small dark PowerShell terminal under the notch; the
   same keys, Esc or clicking elsewhere hide it. One session lasts while WinNotch runs, so the
   folder you're in and your variables are still there next time. Ordinary commands and scripts
-  work; full-screen programs (editors, password prompts) don't.
+  work; programs that need a real console (claude, vim, ssh, python or node on their own) open
+  in a Windows Terminal window in the same folder. Typing while a command runs answers it.
 - **Notifications to your phone** (optional): the pop-ups Windows shows at the bottom right are
   passed on through ntfy (Android, iPhone), Bark (iPhone) or a webhook of your own; by default
   only while you're away (locked, or no input for 5 minutes). [How to set it up](#notifications-to-your-phone).
@@ -56,7 +57,10 @@ Rest the pointer on it for a moment and it drops open into live charts:
 - **Five modes:** opens when pointed at (default); Auto; always open; always open with charts;
   always open with music.
   In the always-open modes clicks pass through the notch to what's behind it (hold Ctrl to use
-  it), and popups come out in a small island below the notch instead of replacing it.
+  it), and popups come out in a small island below the notch instead of replacing it. Pointing
+  at the notch there says "Hold Ctrl" in that island and brings out a slim opacity slider beside
+  it (drag it with Ctrl held); with the charts or music held open, the notch also fades to 40%
+  while the pointer is on it, so you can see what it covers.
 - **Three global shortcuts:** Ctrl+Alt+N cycles the modes; Ctrl+Alt+M shows only the music
   view; Ctrl+Alt+T opens the quick terminal. If another app already has one of them (and you
   haven't picked your own), the next free combination is used instead (for music
@@ -129,7 +133,7 @@ rights needed).
 | Ctrl+Alt+N | Next mode: your default → Always open → with charts → with music → your default |
 | Ctrl+Alt+M | Show only the music view (or grow the Now Playing card, with the charts open); press again to close it |
 | Ctrl+Alt+T | Open the quick terminal; press again or Esc to hide it. Up/Down for history, Ctrl+L clears, Ctrl+C stops what's running |
-| Hold Ctrl (always-open modes) | Use the notch; otherwise clicks pass through it |
+| Hold Ctrl (always-open modes) | Use the notch; otherwise clicks pass through it. Pointed at, the notch shows an opacity slider beside it: drag it with Ctrl held |
 
 **Modes** (right-click menu or Settings → General):
 
@@ -271,7 +275,7 @@ Windows account (DPAPI).
 | `Timer.cs` | The timer and Pomodoro: its page, the ring in the header, the chime |
 | `Terminal.cs` | The quick terminal: its window and the PowerShell session behind it |
 | `PhoneRelay.cs` | Notifications to your phone: reading Windows' notifications, ntfy, Bark, webhook |
-| `Modes.cs` | The modes and their shortcut, click-through, opacity, the tray icon |
+| `Modes.cs` | The modes and their shortcut, click-through, opacity and its slider, the tray icon |
 | `Sensors.cs` | CPU, GPU and disk sensors (NVML, GPU Engine and PhysicalDisk counters), and the ETW frame counter |
 | `Startup.cs` | Launch at login and the global shortcuts |
 | `SettingsWindow.cs` | The settings window |

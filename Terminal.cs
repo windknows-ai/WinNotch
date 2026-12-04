@@ -2,8 +2,9 @@
 // the notch; the same shortcut, Esc, or clicking elsewhere hides it again. It talks to one
 // PowerShell session that lasts while WinNotch runs, so the folder you cd into and the
 // variables you set are still there next time. Commands run without a console of their own:
-// ordinary commands and scripts work, full-screen programs (an editor, ssh asking for a
-// password) don't. Ctrl+C stops what's running (by starting a fresh session in the same
+// ordinary commands and scripts work; programs that need a real console (claude, vim, ssh,
+// python with no script...) open in a terminal window of their own, in the same folder. What
+// you type while a command runs goes to it (an answer to "Continue? [y/n]"). Ctrl+C stops what's running (by starting a fresh session in the same
 // folder), Ctrl+L clears, Up and Down go through the history. The session and whatever it
 // starts are in a job of their own, so stopping it (or WinNotch quitting) ends them all.
 
@@ -176,8 +177,13 @@ namespace WinNotch
             return new Font(FontFamily.GenericMonospace, pixels, GraphicsUnit.Pixel);
         }
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, string lParam);
+
         void LayoutInput()
         {
+            // While a command runs, a grey hint in the empty line says what typing does, and how to stop it.
+            if (input.IsHandleCreated) SendMessage(input.Handle, 0x1501, IntPtr.Zero, busy ? "running: type to answer it, Ctrl+C to stop" : ""); // EM_SETCUEBANNER
             prompt.Text = PromptText();
             prompt.Location = new Point(0, (int)Math.Round(4 * dpi));
             input.Location = new Point(prompt.PreferredWidth, (int)Math.Round(4 * dpi));
@@ -290,8 +296,63 @@ namespace WinNotch
             Append(line + "\n", error ? Error : Ink);
         }
 
+        /// Need a real console: full-screen or interactive programs, opened in a window instead.
+        static readonly HashSet<string> Interactive = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "claude", "codex", "gemini", "aider", "copilot", "vim", "nvim", "vi", "nano", "emacs", "micro", "hx", "less", "more",
+            "top", "htop", "btop", "ssh", "telnet", "ftp", "sftp", "mosh", "tmux", "screen", "wsl", "bash", "zsh", "fish",
+            "pwsh", "powershell", "cmd", "python", "python3", "py", "ipython", "node", "deno", "bun", "irb", "ghci", "lua",
+            "sqlite3", "mysql", "psql", "mongosh", "redis-cli", "fzf", "lazygit",
+        };
+        /// Interactive only when run bare (python, node...); with a script or -c they just run.
+        static readonly HashSet<string> BareOnly = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "python", "python3", "py", "node", "deno", "bun", "lua", "irb", "ghci", "wsl", "bash", "zsh", "fish", "pwsh", "powershell", "cmd",
+            "sqlite3", "mysql", "psql", "mongosh", "redis-cli",
+        };
+
+        static bool NeedsConsole(string command)
+        {
+            string[] words = command.Trim().TrimStart('&', ' ').Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0) return false;
+            string name;
+            try { name = Path.GetFileNameWithoutExtension(words[0].Trim('"', '\'')); } catch { return false; }
+            if (!Interactive.Contains(name)) return false;
+            if (BareOnly.Contains(name)) return words.Length == 1;
+            // claude -p "..." prints an answer and exits, and --version or --help just print: fine here.
+            foreach (var w in words)
+                if (w == "-p" || w == "--print" || w == "-v" || w == "--version" || w == "-h" || w == "--help") return false;
+            return true;
+        }
+
+        /// Opens the command in Windows Terminal (or else a PowerShell window), in the current folder.
+        void OpenInConsole(string command)
+        {
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
+            string where = Directory.Exists(folder) ? folder : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string shellArgs = "-NoLogo -NoExit -EncodedCommand " + encoded;
+            try
+            {
+                Process.Start(new ProcessStartInfo("wt.exe", "-d \"" + where.TrimEnd('\\') + "\" powershell.exe " + shellArgs) { UseShellExecute = true });
+            }
+            catch
+            {
+                try { Process.Start(new ProcessStartInfo("powershell.exe", shellArgs) { UseShellExecute = true, WorkingDirectory = where }); }
+                catch (Exception e) { Append("Couldn't open a terminal window: " + e.Message + "\n", Error); return; }
+            }
+            Append("Opened in a terminal window: it needs a real console.\n", Dim);
+            Program.Log("terminal: opened a console window");
+        }
+
         void Run(string command)
         {
+            if (busy && shell != null && !shell.HasExited)
+            {
+                // Still running: the line is input for it.
+                Append(command + "\n", Dim);
+                shell.StandardInput.WriteLine(command);
+                return;
+            }
             Append(PromptText() + command + "\n", Dim);
             if (command.Length > 0 && (history.Count == 0 || history[history.Count - 1] != command)) history.Add(command);
             historyIndex = history.Count;
@@ -299,6 +360,7 @@ namespace WinNotch
             if (trimmed == "cls" || trimmed == "clear") { output.Clear(); return; }
             if (trimmed == "exit") { StartShell(); HideTerminal(); return; }
             if (trimmed.Length == 0) return;
+            if (NeedsConsole(trimmed)) { OpenInConsole(trimmed); return; }
             if (shell == null || shell.HasExited) StartShell();
             if (shell == null) return;
             busy = true;

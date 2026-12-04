@@ -322,19 +322,9 @@ namespace WinNotch
 
             frameAction = Frame;
             pollTimer.Interval = 25;
-            pollTimer.Tick += delegate
-            {
-                long t = Stopwatch.GetTimestamp();
-                Poll();
-                Spent(0, t);
-            };
+            pollTimer.Tick += delegate { RunPoll(); };
             metricsTimer.Interval = 1000;
-            metricsTimer.Tick += delegate
-            {
-                long tick = Stopwatch.GetTimestamp();
-                try { MetricsTick(); }
-                finally { Spent(1, tick); }
-            };
+            metricsTimer.Tick += delegate { RunMetrics(); };
 
             BuildMenu();
             MouseUp += delegate(object s, MouseEventArgs e)
@@ -366,6 +356,34 @@ namespace WinNotch
                 && Now > (Program.ForceDetail ? 9 : Program.ForceMusic || Program.ForceTimer ? 5 : Program.ActivityTest != null ? 4.5 : 3.5))
                 SaveSnapshot(Program.SnapshotPath);
             if (p > 0.5 && !animating) Render();
+        }
+
+        double lastPollAt, lastMetricsAt;
+
+        void RunPoll()
+        {
+            lastPollAt = Now;
+            long t = Stopwatch.GetTimestamp();
+            Poll();
+            Spent(0, t);
+        }
+
+        void RunMetrics()
+        {
+            lastMetricsAt = Now;
+            long tick = Stopwatch.GetTimestamp();
+            try { MetricsTick(); }
+            finally { Spent(1, tick); }
+        }
+
+        /// Timer messages only arrive when nothing else is waiting, and an endless animation (an
+        /// alert pulsing, the visualizer) can keep frames waiting all the time: then the frames
+        /// run the poll and the metrics themselves, so the pointer and Ctrl are still noticed.
+        void CatchUpTimers()
+        {
+            double now = Now;
+            if (now - lastPollAt > Math.Max(0.05, pollTimer.Interval / 1000.0 * 2)) RunPoll();
+            if (now - lastMetricsAt > 1.5) RunMetrics();
         }
 
         // --debug: where the UI thread's time goes (poll, metrics tick, window events),
@@ -567,6 +585,8 @@ namespace WinNotch
         {
             float extra = (detailWTarget - headerWTarget) * (float)Math.Max(dp, dTarget);
             float widest = Math.Max(notchWTarget, notchW) + Math.Max(0, extra);
+            // Held open: room for the opacity slider either side (the window stays centered).
+            if (AlwaysOpen) widest += 2 * (BarGap + BarW + ShadowPad);
             int needed = Math.Min(screen.Width, (int)Math.Ceiling((widest * 1.08f + 2 * ShadowPad) * scale));
             if (needed <= canvasW && (!allowShrink || needed > canvasW - 64)) return;
             canvasW = needed;
@@ -828,7 +848,7 @@ namespace WinNotch
             else if (inside && hovering) timerVisited = true;
             if (!inside) dwellBlocked = false;
 
-            if (menu.Visible || pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging)
+            if (menu.Visible || pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging || barDragging)
             {
                 // Stay open while the menu is up (changes in it show live) or a group is held.
                 hovering = true;
@@ -892,6 +912,7 @@ namespace WinNotch
             CheckCapsLock();
             UpdateMediaTimer();
             UpdateClickThrough();
+            UpdatePinnedHover(inside, now);
             TickActivities(now);
 
             // Near the top edge, check the pointer every 15 ms; elsewhere every 60 ms is plenty.
@@ -1006,6 +1027,8 @@ namespace WinNotch
         {
             Interlocked.Exchange(ref frameQueued, 0);
             if (!animating) return;
+            CatchUpTimers();
+            if (!animating) return;
 
             double now = Now;
             double dt = Math.Min(now - lastTick, 1 / 30.0);
@@ -1068,7 +1091,8 @@ namespace WinNotch
             bool layoutSettled = StepLayout(dt);
             bool activitySettled = StepActivity(dt);
             bool expandSettled = StepExpand(dt);
-            bool settled = widthSettled && layoutSettled && detailSettled && activitySettled && expandSettled && !dragging
+            bool peekSettled = StepPeek(dt);
+            bool settled = widthSettled && layoutSettled && detailSettled && activitySettled && expandSettled && peekSettled && !dragging
                 && Math.Abs(p - target) < 0.0004 && Math.Abs(v) < 0.004;
             if (settled)
             {
@@ -1302,7 +1326,7 @@ namespace WinNotch
                 // The shape and its shadow are only redrawn when they change: while just the
                 // content moves (a scrolling title, level bars), the last frame's are still there,
                 // since content is only ever copied inside the shape.
-                string shapeKey = string.Format(English, "{0} {1} {2} {3} {4} {5} {6} {7} {8}", w, h, rt, rb, shadow, background.ToArgb(), surfaceVersion, island, islandBackground.ToArgb());
+                string shapeKey = string.Format(English, "{0} {1} {2} {3} {4} {5} {6} {7} {8} {9} {10}", w, h, rt, rb, shadow, background.ToArgb(), surfaceVersion, island, islandBackground.ToArgb(), barMix, opacity);
                 if (shapeKey != lastShapeKey)
                 {
                     lastShapeKey = shapeKey;
@@ -1311,6 +1335,7 @@ namespace WinNotch
                     using (var fill = new SolidBrush(background)) g.FillPath(fill, path);
                     if (islandPath != null && islandBackground != background)
                         using (var fill = new SolidBrush(islandBackground)) g.FillPath(fill, islandPath);
+                    DrawOpacityBar(g, x0, w);
                     g.Flush(FlushIntention.Sync);
                 }
                 t1 = Stopwatch.GetTimestamp();
@@ -1777,6 +1802,7 @@ namespace WinNotch
         void OnPress(MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
+            if (OnBarPress(e.Location)) return;
             // The expanded view keeps its draggable header above the interactive cards.
             bool detailOpen = dTarget > 0.5 && dp > 0.9;
             if (detailOpen && e.Y > NotchH * scale)
@@ -1809,6 +1835,7 @@ namespace WinNotch
             if (dragging) MoveDrag(e.X);
             if (seeking) MoveSeek(e.X);
             if (volumeDragging) MoveVolume(e.X);
+            if (barDragging) MoveBar(e.Y);
             OnCardPointerMove(e.Location);
             OnShelfPointerMove(e.Location);
         }
@@ -1818,6 +1845,7 @@ namespace WinNotch
             if (e.Button != MouseButtons.Left) return;
             if (seeking) EndSeek();
             if (volumeDragging) EndVolume();
+            if (barDragging) EndBar();
             OnCardRelease();
             OnShelfRelease();
             // A short click (no long press, no drag) on the Media item opens the music view.
@@ -2263,7 +2291,7 @@ namespace WinNotch
             var size = new Native.SIZE(canvasW, canvasH);
             var src = new Native.POINT(0, 0);
             var dst = new Native.POINT(origin.X, origin.Y);
-            var blend = new Native.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = (byte)(255 * opacity / 100), AlphaFormat = 1 };
+            var blend = new Native.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = WindowAlpha, AlphaFormat = 1 };
             Native.UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
         }
 
