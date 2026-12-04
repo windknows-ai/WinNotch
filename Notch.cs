@@ -2344,28 +2344,31 @@ namespace WinNotch
             var meters = SubMenu("Meters");
             var barItem = new ToolStripMenuItem("Bar");
             var ringItem = new ToolStripMenuItem("Ring");
-            barItem.Click += delegate { SetMeterStyle(MeterStyle.Bar); };
-            ringItem.Click += delegate { SetMeterStyle(MeterStyle.Ring); };
-            meters.DropDownOpening += delegate
+            // The list stays open after a click (SubMenu), so the tick moves right away.
+            Action tickMeters = () =>
             {
                 barItem.Checked = meterStyle == MeterStyle.Bar;
                 ringItem.Checked = meterStyle == MeterStyle.Ring;
             };
+            barItem.Click += delegate { SetMeterStyle(MeterStyle.Bar); tickMeters(); };
+            ringItem.Click += delegate { SetMeterStyle(MeterStyle.Ring); tickMeters(); };
+            meters.DropDownOpening += delegate { tickMeters(); };
             meters.DropDownItems.Add(barItem);
             meters.DropDownItems.Add(ringItem);
             showMenu.DropDownItems.Add(meters);
             var visMenu = SubMenu("Visualizer");
+            Action tickVisualizer = () =>
+            {
+                foreach (ToolStripMenuItem item in visMenu.DropDownItems) item.Checked = item.Text == VisualizerName(visualizer);
+            };
             foreach (VisualizerStyle style in Enum.GetValues(typeof(VisualizerStyle)))
             {
                 var chosen = style;
                 var item = new ToolStripMenuItem(VisualizerName(style));
-                item.Click += delegate { SetVisualizer(chosen); };
+                item.Click += delegate { SetVisualizer(chosen); tickVisualizer(); };
                 visMenu.DropDownItems.Add(item);
             }
-            visMenu.DropDownOpening += delegate
-            {
-                foreach (ToolStripMenuItem item in visMenu.DropDownItems) item.Checked = item.Text == VisualizerName(visualizer);
-            };
+            visMenu.DropDownOpening += delegate { tickVisualizer(); };
             showMenu.DropDownItems.Add(visMenu);
             var reset = new ToolStripMenuItem("Reset arrangement", null, delegate { ResetArrangement(); });
             showMenu.DropDownOpening += delegate { reset.Enabled = order != null; };
