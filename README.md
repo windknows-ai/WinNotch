@@ -136,7 +136,7 @@ rights needed).
 | Click the Now Playing card (or the stroke in its corner) | It grows over the charts into the music view; the grid button in its corner shrinks it back |
 | Long-press a group, then drag | Move it; drop it anywhere, including across the clock |
 | Long-press a chart card, then drag | Reorder the cards |
-| Right-click the notch, the bump or the tray icon | Mode, Show, Display, Launch at login, Settings, Quit |
+| Right-click the notch, the bump or the tray icon | Mode, Show, Display, Launch at login, Settings, Quit; click anywhere else or press Esc to close it |
 | Click the Media item's cover or title | Open the music view (it closes when you move away) |
 | Click previous / play-pause / next in the header | Control the player |
 | In the music view | Click the cover to bring the player forward; previous / play / next; drag the progress bar to seek or the volume bar to set the volume; pick another app's cover; click the visualizer for the next style |
@@ -294,6 +294,7 @@ Windows account (DPAPI).
 | `Sensors.cs` | CPU, GPU and disk sensors (NVML, GPU Engine and PhysicalDisk counters), and the ETW frame counter |
 | `Startup.cs` | Launch at login and the global shortcuts |
 | `SettingsWindow.cs` | The settings window |
+| `Record.cs` | `--record`: saving each frame for videos, and the demo lyrics and dial turn used in them |
 | `build.ps1` | Builds `WinNotch.exe` with the system C# compiler |
 | `docs/` | Images for this README (made with `--snapshot`) |
 
@@ -306,10 +307,11 @@ Windows account (DPAPI).
 | `--autostart on\|off` | Turn launch at login on or off, then exit |
 | `--detail` | Open the detail view after a few seconds and keep it open |
 | `--music` | Open the music view shortly after launch (as Ctrl+Alt+M does) |
-| `--timer [stopwatch\|laps\|open]` | Open the timer shortly after launch and start it (`stopwatch`: the stopwatch; `laps`: the stopwatch, taking nine laps; `open`: just open the page) |
+| `--timer [stopwatch\|laps\|turn\|open]` | Open the timer shortly after launch and start it (`stopwatch`: the stopwatch; `laps`: the stopwatch, taking nine laps; `turn`: turn the dial to 45 minutes first; `open`: just open the page) |
 | `--media-demo` | Use made-up players instead of the real ones (for screenshots) |
-| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `song`, `timer`. With `--debug`, every frame's shape is logged |
+| `--activity-test [name]` | Show a sample live activity: `volume`, `burst` (15 volume changes, like holding the key), `muted`, `brightness`, `charging`, `unplugged`, `bluetooth`, `caps`, `mic`, `song`, `timer`; several, comma-separated, play one after another. With `--debug`, every frame's shape is logged |
 | `--snapshot file.png` | Save just the notch (transparent background) once it settles, then exit |
+| `--record folder [seconds]` | Save every frame the notch draws (just the notch, transparent background) as PNGs named by the millisecond, for making videos; exit after the seconds (default 12). With `--media-demo` the demo song has lyrics |
 | `--demo` | Flip between bump and notch a few times |
 | `--debug` | Write `WinNotch.log` next to the exe |
 

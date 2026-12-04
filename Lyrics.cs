@@ -285,9 +285,18 @@ namespace WinNotch
         {
             if (!lyricsOn) return;
             var now = NowPlaying;
-            if (now == null || !now.HasTrack || Program.MediaDemo) return;
+            if (now == null || !now.HasTrack) return;
             string key = TrackKey(now);
             if (key == lyricsKey) return;
+            if (Program.MediaDemo)
+            {
+                // The made-up songs: the first has lyrics of its own, nothing is looked up.
+                lyricsKey = key;
+                lyrics = now.Id == "demo.music" ? DemoLyrics() : null;
+                lyricsMissing = lyrics == null;
+                lyricIndex = -1;
+                return;
+            }
             lyricsKey = key;
             lyrics = null;
             lyricsMissing = false;

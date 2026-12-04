@@ -62,6 +62,9 @@ namespace WinNotch
         /// --snapshot file.png: once the notch has settled, save just it (transparent
         /// background) and exit. For documentation images.
         public static string SnapshotPath;
+        public static string RecordDir;
+        public static double RecordSeconds = 12;
+        public static bool TimerTurn;
         /// --media-demo: made-up players instead of the real ones (for screenshots).
         public static bool MediaDemo;
         /// --music: open the music view (as the shortcut does) shortly after launch.
@@ -92,12 +95,21 @@ namespace WinNotch
             ForceStopwatch = timerArg == "stopwatch" || timerArg == "laps";
             TimerLaps = timerArg == "laps";
             TimerOnlyOpen = timerArg == "open";
+            TimerTurn = timerArg == "turn";
             int test = Array.IndexOf(args, "--activity-test");
             if (test >= 0) ActivityTest = test + 1 < args.Length && !args[test + 1].StartsWith("--") ? args[test + 1] : "message";
             int settings = Array.IndexOf(args, "--settings");
             if (settings >= 0) OpenSettingsPage = settings + 1 < args.Length && !args[settings + 1].StartsWith("--") ? args[settings + 1] : "general";
             int snapshot = Array.IndexOf(args, "--snapshot");
             if (snapshot >= 0 && snapshot + 1 < args.Length) SnapshotPath = Path.GetFullPath(args[snapshot + 1]);
+            int record = Array.IndexOf(args, "--record");
+            if (record >= 0 && record + 1 < args.Length)
+            {
+                RecordDir = Path.GetFullPath(args[record + 1]);
+                double seconds;
+                if (record + 2 < args.Length && double.TryParse(args[record + 2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out seconds))
+                    RecordSeconds = seconds;
+            }
             if (Array.IndexOf(args, "--notch") >= 0) StartMode = NotchMode.AlwaysNotch;
             if (Array.IndexOf(args, "--bump") >= 0) StartMode = NotchMode.AlwaysBump;
             if (Array.IndexOf(args, "--auto") >= 0) StartMode = NotchMode.Auto;
@@ -862,6 +874,7 @@ namespace WinNotch
             else if (inside && hovering) timerVisited = true;
             if (!inside) dwellBlocked = false;
 
+            WatchMenu();
             if (menu.Visible || pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging || barDragging || dialDragging)
             {
                 // Stay open while the menu is up (changes in it show live) or a group is held.
@@ -918,12 +931,13 @@ namespace WinNotch
                     if (Program.TimerLaps)
                     {
                         // Nine laps of uneven length, for testing the list.
-                        var lapper = new System.Windows.Forms.Timer { Interval = 330 };
+                        var lapper = new System.Windows.Forms.Timer { Interval = 1100 };
                         int count = 0;
-                        lapper.Tick += delegate { Lap(); if (++count == 9) lapper.Stop(); lapper.Interval = 250 + count * 37 % 160; };
+                        lapper.Tick += delegate { Lap(); if (++count == 9) lapper.Stop(); lapper.Interval = 750 + count * 263 % 500; };
                         lapper.Start();
                     }
                 }
+                else if (Program.TimerTurn) TurnDialForDemo();
                 else if (!Program.TimerOnlyOpen) StartTimer();
             }
             if (Program.ForceMusic && now > 1.5 && !musicTestShown)
@@ -933,8 +947,22 @@ namespace WinNotch
             }
             if (Program.ActivityTest != null && now > 3 && !activityTestShown)
             {
+                // Several, comma-separated, play one after another, 2.6 s apart.
                 activityTestShown = true;
-                ShowTestActivity(Program.ActivityTest);
+                var names = Program.ActivityTest.Split(',');
+                ShowTestActivity(names[0]);
+                if (names.Length > 1)
+                {
+                    int next = 1;
+                    var sequence = new System.Windows.Forms.Timer { Interval = 2600 };
+                    sequence.Tick += delegate
+                    {
+                        DismissActivity(activity != null ? activity.Key : "");
+                        ShowTestActivity(names[next]);
+                        if (++next == names.Length) sequence.Stop();
+                    };
+                    sequence.Start();
+                }
             }
             CheckCapsLock();
             UpdateMediaTimer();
@@ -2323,9 +2351,42 @@ namespace WinNotch
             var dst = new Native.POINT(origin.X, origin.Y);
             var blend = new Native.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = WindowAlpha, AlphaFormat = 1 };
             Native.UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
+            if (Program.RecordDir != null) CaptureFrame();
         }
 
         // MARK: Menu
+
+        bool menuButtonDown;
+
+        /// From Poll. The notch never takes focus (WS_EX_NOACTIVATE), so Windows doesn't tell
+        /// its menu about clicks elsewhere, and with the notch held open they pass through it
+        /// once Ctrl is let go: the menu would stay up. So a click anywhere outside the menu
+        /// (and its submenus), or Esc, closes it here.
+        void WatchMenu()
+        {
+            // A button going down (a click lasts longer than a poll); the one that opened the
+            // menu is already up by then, so it doesn't count.
+            bool down = false;
+            foreach (int button in new[] { 0x01, 0x02, 0x04 }) // VK_LBUTTON, VK_RBUTTON, VK_MBUTTON
+                if ((Native.GetAsyncKeyState(button) & 0x8000) != 0) down = true;
+            bool fresh = down && !menuButtonDown;
+            menuButtonDown = down;
+            if (!menu.Visible) return;
+            if ((Native.GetAsyncKeyState(0x1B) & 0x8000) != 0) { menu.Close(ToolStripDropDownCloseReason.Keyboard); return; }
+            if (fresh && !InMenu(menu, Cursor.Position)) menu.Close(ToolStripDropDownCloseReason.AppClicked);
+        }
+
+        static bool InMenu(ToolStripDropDown dropDown, Point point)
+        {
+            if (!dropDown.Visible) return false;
+            if (dropDown.Bounds.Contains(point)) return true;
+            foreach (ToolStripItem item in dropDown.Items)
+            {
+                var sub = item as ToolStripDropDownItem;
+                if (sub != null && sub.HasDropDownItems && InMenu(sub.DropDown, point)) return true;
+            }
+            return false;
+        }
 
         void BuildMenu()
         {
