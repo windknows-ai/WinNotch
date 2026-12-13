@@ -13,6 +13,18 @@
 //               focus the further they are. A long gap shows three breathing dots.
 //   Flow        one line at a time: each word waits small and blurred, springs into place,
 //               larger and glowing, as it's sung, and settles; the line leaves blown out of focus.
+//   Vinyl       the column, beside a record turning under a tone arm (which lifts off when
+//               paused); the cover is its label.
+//   Karaoke     two lines taking turns, one flush left and the next flush right, the one being
+//               sung filling with the cover's color from the left, word by word.
+//   Cinema      the cover itself becomes a film frame at 2.39:1 between black bars: the camera
+//               drifting slowly over it, soft focus, a film grade, halation and grain. The
+//               lyrics are subtitles, a title card fades in and out as a song starts, the
+//               timeline runs along the frame's bottom edge and the controls sit in the bar.
+//   Poster      the line set huge and flush left, words rising in as they're sung, on the
+//               background turned two-tone in the cover's color; the line's number behind.
+//
+// Flow, Karaoke, Cinema and Poster need lyrics; without them the view is the Column one.
 //
 // Lyrics only time whole lines: the words are timed by spreading the line over about how long
 // singing it takes, the last word held a little longer.
@@ -35,13 +47,29 @@
     const stage = $('stage'), art = $('art'), meta = $('meta'), bar = $('bar'), buttons = $('buttons'), vis = $('vis');
     const lyrics = $('lyrics'), col = $('col'), flowBox = $('flowBox'), flowNext = $('flowNext'), corner = $('corner'), veil = $('veil');
     const scene = $('scene'), bgCanvas = $('bg');
+    const disc = $('disc'), arm = $('arm'), kara = $('kara'), subs = $('subs'), poster = $('poster'), pnum = $('pnum');
+    const looksEl = $('looks'), bLook = $('bLook'), card = $('card');
+
+    /// The looks, in the order L goes through them (the same as LyricLook in Immersive.cs).
+    const LOOKS = [
+        ['Column', 'Lyrics beside the cover'],
+        ['Flow', 'One line at a time'],
+        ['Vinyl', 'A record turning'],
+        ['Karaoke', 'Two lines, filled as sung'],
+        ['Cinema', 'Subtitles between bars'],
+        ['Poster', 'Huge type, two tones'],
+    ];
+    // Without lyrics these show the cover and controls instead (Cinema and Poster set the
+    // title in their place).
+    const NEEDS_LYRICS = { Flow: true, Karaoke: true };
 
     // The lyrics are shown a touch before their time: it reads better.
     const LEAD = 0.18;
 
     const S = {
         mix: 0, mixV: 0, goal: 0, from: [0, 0, 0, 0], radius: 0, hiddenSent: true, prime: true,
-        look: 'Column', vis: 'Off',
+        look: 'Column', mode: 'Column', vis: 'Off', looksOpen: false,
+        spin: 0, spinV: 0, tone: 0, film: 0, cardAt: -100,
         track: null, accent: [70, 155, 255], light: [190, 215, 255],
         pos: 0, posAt: 0, playing: false, rate: 1, dur: 0, seek: null,
         bands: new Float32Array(64), wave: null, bass: 0,
@@ -503,6 +531,214 @@
         }
     }
 
+    const div = (cls, text) => { const d = document.createElement('div'); d.className = cls; if (text != null) d.textContent = text; return d; };
+    const dotsEl = () => { const d = div('dots'); d.innerHTML = '<i></i><i></i><i></i>'; return d; };
+    /// A new element shown with its class's transition: in at once at the 'new' state, then let go.
+    const enter = el => { void el.offsetWidth; el.classList.remove('new'); };
+    const leave = (el, ms) => { el.classList.add('gone'); setTimeout(() => el.remove(), ms); };
+
+    // MARK: Karaoke
+
+    /// Two slots: even lines on the left, odd on the right. The slots hold the line being sung
+    /// (or next) and the one after; when a line is done, its slot takes the line after next.
+    const K = { slots: [null, null], dots: null, font: 60, built: 0, hi: '' };
+
+    function buildKara(i, side) {
+        const L = LINES[i];
+        const el = div('ks new ' + (side ? 'right' : 'left'));
+        el.style.top = side ? '50%' : '4%';
+        const kl = div('kl'), kb = div('kb'), kf = div('kf');
+        const words = L.toks.map(p => { const s = document.createElement('span'); s.textContent = p.text; kb.appendChild(s); return { p, el: s, x: 0, w: 0 }; });
+        kf.textContent = L.toks.map(p => p.text).join('');
+        kl.appendChild(kb);
+        kl.appendChild(kf);
+        el.appendChild(kl);
+        if (L.tr) el.appendChild(div('ktr', L.tr));
+        kara.appendChild(el);
+        // One line, shrunk to fit if it's longer than the screen is wide.
+        const natural = kl.offsetWidth || 1, room = kara.clientWidth || natural;
+        if (natural > room) kl.style.transform = 'scale(' + (room / natural).toFixed(4) + ')';
+        for (const w of words) { w.x = w.el.offsetLeft; w.w = w.el.offsetWidth; }
+        enter(el);
+        return { i, L, el, kf, words, total: natural, px: -1 };
+    }
+
+    function updateKara(t, wall) {
+        if (K.built !== K.font) { kara.textContent = ''; K.slots = [null, null]; K.dots = null; K.built = K.font; }
+        const c = S.cur, inter = S.inter;
+        const base = inter ? inter.after + 1 : Math.max(0, c);
+        for (const i of [base, base + 1]) {
+            if (i >= LINES.length) continue;
+            const side = i % 2, s = K.slots[side];
+            if (s && s.i === i) continue;
+            if (s) leave(s.el, 600);
+            K.slots[side] = buildKara(i, side);
+        }
+        // Filled up to where the singing is: whole words sung, the word being sung partly.
+        for (const s of K.slots) {
+            if (!s) continue;
+            let px = 0;
+            if (s.i < c || (s.i === c && !inter)) {
+                const tw = wordTime(s.L, t);
+                for (const w of s.words) {
+                    if (tw >= w.p.e) { px = w.x + w.w; continue; }
+                    if (tw > w.p.s) px = w.x + w.w * clamp((tw - w.p.s) / Math.max(0.05, w.p.e - w.p.s));
+                    break;
+                }
+            }
+            px = Math.round(px * 2) / 2;
+            if (px !== s.px) { s.px = px; s.kf.style.clipPath = 'inset(0 ' + Math.max(0, s.total - px).toFixed(1) + 'px 0 0)'; }
+        }
+        // The fill in the cover's color.
+        // The fill in the cover's color, vivid and light so it stands apart from the white.
+        const fill = V.pal ? rgb(hsl(...V.pal[1])[0], 0.95, 0.7) : null, hi = fill ? css(fill, 1) : '';
+        if (hi && hi !== K.hi) { K.hi = hi; kara.style.setProperty('--hi', hi); kara.style.setProperty('--glow', css(V.pal[1], 0.55)); }
+        // Before the first line and in long gaps, the dots count down over the next line.
+        const waiting = inter || (c < 0 && LINES.length && LINES[0].start > 3);
+        if (waiting) {
+            if (!K.dots) { K.dots = dotsEl(); K.dots.style.position = 'absolute'; kara.appendChild(K.dots); }
+            const side = base % 2, d = K.dots;
+            d.style.top = side ? '50%' : '4%';
+            d.style.left = side ? 'auto' : '0';
+            d.style.right = side ? '0' : 'auto';
+            d.style.transformOrigin = side ? '100% 100%' : '0 100%';
+            const from = inter ? inter.from : 0, to = inter ? inter.to : LINES[0].start - 0.35;
+            drawDots(d, clamp((t - from) / Math.max(0.5, to - from)), to - t, wall, 1);
+            d.style.transform = 'translateY(-100%) scale(' + d.dotScale.toFixed(4) + ')';
+        } else if (K.dots) { K.dots.remove(); K.dots = null; }
+    }
+
+    // MARK: Cinema
+
+    /// The line being sung as a subtitle (a note in a long gap), its words going from grey to
+    /// white as they're sung, the translation under it.
+    const SB = { key: null, el: null, words: [], font: 36 };
+
+    /// A long list of artists cut to the first three and how many more.
+    function shortArtists(text) {
+        const parts = (text || '').split(/\s*(?:\/|、|,|，|;|&)\s*/).filter(Boolean);
+        return parts.length > 3 ? parts.slice(0, 3).join(' / ') + '  +' + (parts.length - 3) : parts.join(' / ');
+    }
+
+    /// The title card: the song's title and artists in the middle of the picture, fading in
+    /// when the look comes on or the song changes and away a few seconds later, as a film's
+    /// opening titles do.
+    function setCard(m) {
+        card.children[0].textContent = m.title || '';
+        card.children[2].textContent = shortArtists(m.artist);
+    }
+    let cardShown = -1;
+    function updateCard(wall) {
+        // Without lyrics there are no subtitles to make way for: the card stays.
+        const k = wall - S.cardAt, stays = !LINES.length;
+        const show = k < 0 ? 0 : smooth(0, 1.6, k) * (stays ? 1 : 1 - smooth(5.4, 7.2, k));
+        const q = Math.round(show * 200) / 200;
+        if (q === cardShown) return;
+        cardShown = q;
+        card.style.setProperty('--show', q.toFixed(3));
+        card.style.transform = 'scale(' + (1.035 - 0.035 * smooth(0, stays ? 1.6 : 7.2, k)).toFixed(4) + ')';
+        card.style.filter = q < 0.99 ? 'blur(' + ((1 - q) * 6 * S.u).toFixed(2) + 'px)' : '';
+    }
+
+    function updateSubs(t, wall) {
+        updateCard(wall);
+        const c = S.cur, inter = S.inter;
+        const key = inter ? 'i' + inter.after : c >= 0 ? 'l' + c : 'none';
+        if (key !== SB.key) {
+            if (SB.el) leave(SB.el, 400);
+            SB.el = null;
+            SB.words = [];
+            if (key !== 'none') {
+                const el = div('sub new'), sl = div('sl');
+                if (inter) sl.textContent = '♪';
+                else {
+                    const L = LINES[c];
+                    SB.words = L.toks.map(p => { const s = document.createElement('span'); s.textContent = p.text; sl.appendChild(s); return { p, el: s, sung: false, L }; });
+                }
+                el.appendChild(sl);
+                if (!inter && LINES[c].tr) el.appendChild(div('str', LINES[c].tr));
+                subs.appendChild(el);
+                enter(el);
+                SB.el = el;
+            }
+            SB.key = key;
+        }
+        for (const w of SB.words) {
+            const sung = wordTime(w.L, t) >= w.p.s;
+            if (sung !== w.sung) { w.sung = sung; w.el.classList.toggle('sung', sung); }
+        }
+    }
+
+    // MARK: Poster
+
+    /// The line huge and flush left; each word waits faint and rises in as it's sung, the word
+    /// being sung in the cover's color. A long line is set smaller until it fits.
+    const P = { key: null, el: null, words: [], font: 118, num: '' };
+
+    function updatePoster(t, wall) {
+        const c = S.cur, inter = S.inter, bare = !LINES.length;
+        const waiting = inter || (c < 0 && LINES.length && LINES[0].start > 3);
+        const tr = S.track || {};
+        const key = bare ? 't' + (tr.title || '') + '|' + (tr.artist || '') + '@' + P.font
+            : inter ? 'i' + inter.after : c >= 0 ? 'l' + c + '@' + P.font : waiting ? 'w' : 'none';
+        if (key !== P.key) {
+            if (P.el) leave(P.el, 700);
+            P.el = null;
+            P.words = [];
+            P.dots = null;
+            if (bare) {
+                // No lyrics: the title set as the line, the artists under it.
+                const el = div('pl', tr.title || '');
+                if (tr.artist) el.appendChild(div('ptr', shortArtists(tr.artist)));
+                poster.appendChild(el);
+                const room = poster.clientHeight;
+                for (let k = 0, size = P.font; k < 6 && el.offsetHeight > room; k++) { size *= 0.85; el.style.fontSize = size.toFixed(1) + 'px'; }
+                el.style.top = Math.max(0, (room - el.offsetHeight) * 0.42).toFixed(1) + 'px';
+                enter(el);
+                P.el = el;
+            } else if (waiting) {
+                const el = div('pl');
+                P.dots = dotsEl();
+                P.dots.style.fontSize = '.6em';
+                P.dots.style.position = 'static';
+                el.appendChild(P.dots);
+                poster.appendChild(el);
+                P.el = el;
+            } else if (c >= 0) {
+                const L = LINES[c], el = div('pl');
+                P.words = L.toks.map(p => { const s = document.createElement('span'); s.className = 'pw'; s.textContent = p.text; el.appendChild(s); return { p, el: s, L, q: -1, hot: null }; });
+                if (L.tr) el.appendChild(div('ptr', L.tr));
+                poster.appendChild(el);
+                const room = poster.clientHeight;
+                for (let k = 0, size = P.font; k < 6 && el.offsetHeight > room; k++) { size *= 0.85; el.style.fontSize = size.toFixed(1) + 'px'; }
+                // A little above the middle of the space.
+                el.style.top = Math.max(0, (room - el.offsetHeight) * 0.42).toFixed(1) + 'px';
+                P.el = el;
+            }
+            P.key = key;
+            const num = bare ? '' : c >= 0 ? String(c + 1).padStart(2, '0') : '00';
+            if (num !== P.num) { P.num = num; pnum.textContent = num; }
+        }
+        if (P.dots) {
+            const from = inter ? inter.from : 0, to = inter ? inter.to : LINES[0].start - 0.35;
+            drawDots(P.dots, clamp((t - from) / Math.max(0.5, to - from)), to - t, wall, 1);
+            P.dots.style.transform = 'scale(' + P.dots.dotScale.toFixed(4) + ')';
+            P.dots.style.transformOrigin = '0 50%';
+        }
+        const hi = V.pal ? css(V.pal[1], 1) : '#fff';
+        for (const w of P.words) {
+            const tw = wordTime(w.L, t);
+            const q = Math.round(easeOut(clamp((tw - w.p.s + 0.05) / 0.32)) * 100) / 100;
+            const hot = tw >= w.p.s - 0.05 && tw < w.p.e + 0.05 ? hi : '';
+            if (q !== w.q) {
+                w.q = q;
+                w.el.style.opacity = (0.12 + 0.88 * q).toFixed(2);
+                w.el.style.transform = q >= 1 ? '' : 'translateY(' + ((1 - q) * 0.2).toFixed(3) + 'em)';
+            }
+            if (hot !== w.hot) { w.hot = hot; w.el.style.color = hot; w.el.style.transition = 'color .35s ease'; }
+        }
+    }
+
     // MARK: Background
 
     const BG = (() => {
@@ -514,8 +750,9 @@
         const fs = `
 precision highp float;
 varying vec2 v;
-uniform sampler2D uNew, uOld;
-uniform float uMix, uT, uBass, uAspect;
+uniform sampler2D uNew, uOld, uHiNew, uHiOld;
+uniform float uMix, uT, uWall, uBass, uAspect, uTone, uFilm;
+uniform vec3 uLo, uHi;
 float hash(vec2 p) { p = fract(p * vec2(234.34, 435.345)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
 float noise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
@@ -529,7 +766,49 @@ float fbm(vec2 p) {
 }
 mat2 turn(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 vec3 cover(vec2 q) { return mix(texture2D(uOld, q).rgb, texture2D(uNew, q).rgb, uMix); }
+vec3 sharp(vec2 q) { return mix(texture2D(uHiOld, q).rgb, texture2D(uHiNew, q).rgb, uMix); }
+float grainHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+vec3 flow();
+
+// Cinema: the cover itself as a film frame. It fills the width, the camera slowly drifting over
+// it and pushing in, the frame weaving a hair; soft focus that falls off toward the top and
+// bottom, a film grade (a little less color, more contrast, cool shadows and warm highlights),
+// warm halation around the bright parts, a deep vignette, the lower third darker for the
+// subtitles, and grain and a faint flicker at 24 frames a second.
+vec3 film() {
+    float t = uT, f24 = floor(uWall * 24.0);
+    vec2 p = (v - 0.5) * vec2(uAspect, 1.0);
+    float zoom = (0.88 + 0.04 * sin(t * 0.017)) / max(uAspect, 1.2) * (1.0 - uBass * 0.012);
+    vec2 center = vec2(0.5 + 0.035 * sin(t * 0.011), 0.5 + 0.16 * sin(t * 0.0075 + 1.3));
+    vec2 weave = (vec2(grainHash(vec2(f24, 1.7)), grainHash(vec2(f24, 8.3))) - 0.5) * 0.0006;
+    vec2 q = p * zoom * vec2(1.0, -1.0) + center + weave;
+    float r = mix(0.0016, 0.0065, smoothstep(0.16, 0.5, abs(v.y - 0.5)));
+    vec3 f = sharp(q) * 0.2;
+    for (int i = 0; i < 8; i++) {
+        float a = float(i) * 0.785398 + 0.39;
+        f += sharp(q + vec2(cos(a), sin(a)) * r) * 0.1;
+    }
+    float l = dot(f, vec3(0.299, 0.587, 0.114));
+    f = mix(vec3(l), f, 0.84);
+    f = mix(f, f * f * (3.0 - 2.0 * f), 0.5);
+    l = dot(f, vec3(0.299, 0.587, 0.114));
+    f += mix(vec3(-0.018, 0.008, 0.03), vec3(0.035, 0.012, -0.022), smoothstep(0.2, 0.8, l));
+    f += max(cover(q) - 0.6, 0.0) * vec3(1.0, 0.55, 0.38) * 0.5;
+    f = f * (0.6 + uBass * 0.05) + 0.016;
+    f *= mix(0.68, 1.0, smoothstep(0.08, 0.46, v.y));
+    f *= mix(1.0, 0.45, smoothstep(0.3, 0.92, length((v - 0.5) * vec2(1.0, 1.3))));
+    f += (grainHash(gl_FragCoord.xy + mod(f24, 61.0) * vec2(17.3, 31.7)) - 0.5) * 0.05 * (1.15 - l);
+    f *= 1.0 + (grainHash(vec2(f24, 4.2)) - 0.5) * 0.016;
+    return max(f, 0.0);
+}
+
 void main() {
+    vec3 c = uFilm < 0.999 ? flow() : vec3(0.0);
+    if (uFilm > 0.001) c = mix(c, film(), uFilm);
+    gl_FragColor = vec4(c, 1.0);
+}
+
+vec3 flow() {
     vec2 p = (v - 0.5) * vec2(uAspect, 1.0);
     float t = uT;
     // A slow flowing warp, then the cover sampled through it at two scales turning against each other.
@@ -551,9 +830,12 @@ void main() {
     float l2 = dot(c, vec3(0.299, 0.587, 0.114));
     c = max(vec3(0.0), mix(vec3(l2), c, 1.25));
     c *= 0.86 + uBass * 0.16;
+    // Poster: two tones of the cover's color, the flow still moving through them.
+    float lt = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(c, mix(uLo, uHi, smoothstep(0.03, 0.45, lt)), uTone);
     float d = length((v - 0.5) * vec2(1.0, 0.85));
     c *= mix(1.0, 0.62, smoothstep(0.3, 0.85, d));
-    gl_FragColor = vec4(c, 1.0);
+    return c;
 }`;
         const shader = (type, src) => {
             const s = gl.createShader(type);
@@ -574,9 +856,11 @@ void main() {
         gl.enableVertexAttribArray(loc);
         gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
         const U = {};
-        for (const n of ['uNew', 'uOld', 'uMix', 'uT', 'uBass', 'uAspect']) U[n] = gl.getUniformLocation(prog, n);
+        for (const n of ['uNew', 'uOld', 'uHiNew', 'uHiOld', 'uMix', 'uT', 'uWall', 'uBass', 'uAspect', 'uTone', 'uFilm', 'uLo', 'uHi']) U[n] = gl.getUniformLocation(prog, n);
         gl.uniform1i(U.uNew, 0);
         gl.uniform1i(U.uOld, 1);
+        gl.uniform1i(U.uHiNew, 2);
+        gl.uniform1i(U.uHiOld, 3);
 
         const N = 64;
         const texture = canvas => {
@@ -622,11 +906,25 @@ void main() {
             x.putImageData(data, 0, 0);
             return c;
         };
-        let texNew = texture(prepare(null, [40, 60, 90])), texOld = texNew, mixAt = -10, serial = 0;
-        const swap = canvas => {
+        /// The cover as it is (square, up to 1024 pixels), for Cinema's film frame.
+        const prepareSharp = img => {
+            const side = Math.min(img.naturalWidth, img.naturalHeight), n = Math.max(64, Math.min(1024, side));
+            const c = document.createElement('canvas');
+            c.width = c.height = n;
+            const x = c.getContext('2d');
+            x.imageSmoothingQuality = 'high';
+            x.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, n, n);
+            return c;
+        };
+        let texNew = texture(prepare(null, [40, 60, 90])), texOld = texNew, hiNew = texNew, hiOld = texNew, mixAt = -10, serial = 0;
+        const swap = (canvas, sharpCanvas) => {
             if (texOld !== texNew) gl.deleteTexture(texOld);
+            if (hiOld !== hiNew && hiOld !== texOld && hiOld !== texNew) gl.deleteTexture(hiOld);
+            hiOld = hiNew;
+            hiNew = sharpCanvas ? texture(sharpCanvas) : null;
             texOld = texNew;
             texNew = texture(canvas);
+            if (!hiNew) hiNew = texNew;
             // Cross-fade only what's on screen; a cover that came while hidden is simply there.
             mixAt = S.mix > 0 ? wallNow() : -10;
             S.prime = true;
@@ -641,21 +939,36 @@ void main() {
                 img.decode().then(() => {
                     if (mine !== serial) return;
                     S.palGoal = coverPalette(img, accent);
-                    swap(prepare(img, accent));
+                    swap(prepare(img, accent), prepareSharp(img));
                 }, () => { if (mine === serial) swap(prepare(null, accent)); });
             },
+            /// A quarter of the screen's pixels is plenty for the soft flow; the film frame
+            /// has detail, so it gets more.
             resize() {
-                const w = Math.max(64, Math.round(S.W * S.dpr / 4)), h = Math.max(36, Math.round(S.H * S.dpr / 4));
+                const k = S.film > 0.01 ? 1.6 : 4;
+                const w = Math.max(64, Math.round(S.W * S.dpr / k)), h = Math.max(36, Math.round(S.H * S.dpr / k));
                 if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
             },
             draw(t, bass, wall) {
                 gl.viewport(0, 0, cv.width, cv.height);
                 gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texNew);
                 gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texOld);
+                gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, hiNew);
+                gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, hiOld);
                 gl.uniform1f(U.uMix, easeInOut(clamp((wall - mixAt) / 1.4)));
                 gl.uniform1f(U.uT, t);
+                gl.uniform1f(U.uWall, wall % 1000);
+                gl.uniform1f(U.uFilm, S.film);
                 gl.uniform1f(U.uBass, bass);
                 gl.uniform1f(U.uAspect, cv.width / cv.height);
+                gl.uniform1f(U.uTone, S.tone);
+                if (S.tone > 0.001) {
+                    // From the cover's strongest color: a deep shade and a near-black one.
+                    const [h, s] = hsl(...(V.pal ? V.pal[1] : S.accent));
+                    const hi = rgb(h, Math.min(s, 0.75), 0.3), lo = rgb((h + 350) % 360, Math.min(s, 0.6), 0.06);
+                    gl.uniform3f(U.uHi, hi[0] / 255, hi[1] / 255, hi[2] / 255);
+                    gl.uniform3f(U.uLo, lo[0] / 255, lo[1] / 255, lo[2] / 255);
+                }
                 gl.drawArrays(gl.TRIANGLES, 0, 3);
             },
         };
@@ -864,18 +1177,51 @@ void main() {
         S.u = u;
         document.documentElement.style.setProperty('--u', u + 'px');
         const has = !!(S.track && S.track.has), lyr = LINES.length > 0, visOn = S.vis !== 'Off';
-        const flow = S.look === 'Flow' && lyr;
-        stage.classList.toggle('flow', flow);
-        stage.classList.toggle('column', !flow);
+        const mode = NEEDS_LYRICS[S.look] && !lyr ? 'Column' : S.look;
+        if (mode === 'Cinema' && S.mode !== 'Cinema') S.cardAt = wallNow();
+        S.mode = mode;
+        for (const [name] of LOOKS) stage.classList.toggle(name.toLowerCase(), mode === name);
         stage.classList.toggle('none', !has);
         $('lookName').textContent = S.look;
+        for (const b of looksEl.children) b.classList.toggle('on', b.dataset.look === S.look);
         corner.style.right = (36 * u) + 'px';
         corner.style.top = (30 * u) + 'px';
-        $('bLook').style.display = lyr && has ? '' : 'none';
+        looksEl.style.right = (36 * u) + 'px';
+        looksEl.style.top = (30 * u + 48 * u) + 'px';
+        bLook.style.display = has ? '' : 'none';
+        if (!has) showLooks(false);
 
         const cw = Math.min(W, H * 2.0), x0 = (W - cw) / 2;
         let vw, vh;
-        if (!flow) {
+        // Where the looks that aren't showing wait (faded out), so they don't come from nowhere.
+        place(kara, W * 0.08, H * 0.27, W * 0.84, H * 0.42);
+        place(poster, W * 0.07, H * 0.21, W * 0.8, H * 0.5);
+        place(pnum, W * 0.4, H * 0.08, W * 0.55, H * 0.5);
+        place(subs, W * 0.1, H * 0.5, W * 0.8, H * 0.36);
+        place(card, W * 0.1, H * 0.2, W * 0.8, H * 0.5);
+        if (mode === 'Cinema') {
+            // The picture at the widescreen 2.39:1 where the screen allows (just thin bars on an
+            // ultrawide one). The title in the top bar; the timeline on the picture's bottom
+            // edge, the times at its ends and the buttons between them in the bottom bar.
+            const barH = Math.round(Math.max(H * 0.075, (H - W / 2.39) / 2, 54 * u)), y0 = H - barH, picH = H - 2 * barH;
+            $('barTop').style.height = $('barBottom').style.height = barH + 'px';
+            place(meta, W * 0.035, 0, W * 0.42, barH);
+            place(art, W / 2 - 40 * u, barH + 20 * u, 80 * u, 80 * u);
+            place(disc, W / 2 - 40 * u, barH + 20 * u, 80 * u, 80 * u);
+            place(arm, W / 2 + 40 * u, barH, 16 * u, 80 * u);
+            place(bar, 0, y0 - 9 * u, W, 18 * u);
+            bar.style.setProperty('--timesTop', (9 * u + barH / 2 - 9 * u).toFixed(1) + 'px');
+            const btnH = Math.min(42 * u, barH - 12 * u);
+            place(buttons, W / 2 - 130 * u, y0 + (barH - btnH) / 2 + 2 * u, 260 * u, btnH);
+            vw = 0;
+            vh = 0;
+            place(vis, W / 2, y0, 0, 0);
+            place(subs, W * 0.1, barH, W * 0.8, picH * 0.915);
+            place(card, W * 0.1, barH, W * 0.8, picH);
+            place(lyrics, x0 + cw * 0.5, 0, cw * 0.44, H);
+            place(flowBox, W * 0.08, H * 0.16, W * 0.84, H * 0.5);
+            place(flowNext, W * 0.15, H * 0.69, W * 0.7, 40 * u);
+        } else if (mode === 'Column' || mode === 'Vinyl') {
             const side = Math.round(Math.min(lyr ? 400 * u : 460 * u, H * (visOn ? 0.42 : 0.47)));
             const cx = lyr ? x0 + cw * 0.27 : W / 2;
             const metaH = 60 * u, barH = 36 * u, btnH = 64 * u;
@@ -883,7 +1229,12 @@ void main() {
             const blockH = side + 30 * u + metaH + 16 * u + barH + 12 * u + btnH + (visOn ? 26 * u + vh : 0);
             let y = Math.round((H - blockH) / 2);
             const x = cx - side / 2;
-            place(art, x, y, side, side); y += side + 30 * u;
+            // Vinyl: the record where the cover was, the cover its label, the arm at its side.
+            place(disc, x, y, side, side);
+            place(arm, x + side * 0.86, y - side * 0.06, side * 0.2, side);
+            if (mode === 'Vinyl') { const lab = Math.round(side * 0.36); place(art, x + (side - lab) / 2, y + (side - lab) / 2, lab, lab); }
+            else place(art, x, y, side, side);
+            y += side + 30 * u;
             place(meta, x, y, side, metaH); y += metaH + 16 * u;
             place(bar, x, y, side, barH); y += barH + 12 * u;
             place(buttons, x, y, side, btnH); y += btnH + 26 * u;
@@ -895,6 +1246,8 @@ void main() {
         } else {
             const a = Math.round(84 * u);
             place(art, 44 * u, 40 * u, a, a);
+            place(disc, 44 * u, 40 * u, a, a);
+            place(arm, 44 * u + a, 40 * u, a * 0.2, a);
             place(meta, 44 * u + a + 20 * u, 40 * u, Math.min(560 * u, W * 0.34), a);
             const bw = Math.min(520 * u, W * 0.36), bottom = H - 34 * u;
             place(buttons, (W - bw) / 2, bottom - 60 * u, bw, 60 * u);
@@ -915,6 +1268,13 @@ void main() {
         C.anchor = H * 0.33;
         F.font = Math.round(clamp(66 * u, 30, 130));
         flowBox.style.fontSize = F.font + 'px';
+        K.font = Math.round(clamp(60 * u, 28, 120));
+        kara.style.fontSize = K.font + 'px';
+        SB.font = Math.round(clamp(40 * u, 19, 80));
+        subs.style.fontSize = SB.font + 'px';
+        P.font = Math.round(clamp(116 * u, 44, 230));
+        poster.style.fontSize = P.font + 'px';
+        pnum.style.fontSize = Math.round(clamp(300 * u, 120, 600)) + 'px';
         measureColumn();
         BG.resize();
     }
@@ -943,6 +1303,7 @@ void main() {
         $('title').textContent = m.title || '';
         $('artist').textContent = (m.artist || '') + (m.album && m.album !== m.title ? ' — ' + m.album : '');
         $('emptyBig').textContent = m.app && !m.has ? m.app : 'Nothing playing';
+        if (!before || before.title !== m.title || before.artist !== m.artist) { setCard(m); S.cardAt = wallNow(); }
         $('bPrev').classList.toggle('off', !m.canPrev);
         $('bNext').classList.toggle('off', !m.canNext);
         $('bPlay').classList.toggle('off', !m.canPlay);
@@ -964,6 +1325,9 @@ void main() {
         flowBox.textContent = '';
         F.next = '';
         flowNext.textContent = '';
+        kara.textContent = ''; K.slots = [null, null]; K.dots = null;
+        subs.textContent = ''; SB.key = null; SB.el = null; SB.words = [];
+        poster.textContent = ''; P.key = null; P.el = null; P.words = []; P.dots = null;
         buildColumn();
         layout();
     }
@@ -1019,15 +1383,38 @@ void main() {
             $('playIcon').setAttribute('d', S.playing
                 ? 'M7.2 4.5h2.6c.6 0 1 .4 1 1v13c0 .6-.4 1-1 1H7.2c-.6 0-1-.4-1-1v-13c0-.6.4-1 1-1zm7 0h2.6c.6 0 1 .4 1 1v13c0 .6-.4 1-1 1h-2.6c-.6 0-1-.4-1-1v-13c0-.6.4-1 1-1z'
                 : 'M7 4.9v14.2c0 .9 1 1.4 1.7.9l11-7.1a1.1 1.1 0 0 0 0-1.8l-11-7.1C8 3.5 7 4 7 4.9z');
-            // Paused, the cover steps back a little.
-            art.style.transform = S.playing || S.look === 'Flow' ? '' : 'scale(.88)';
+            stage.classList.toggle('playing', S.playing);
         }
+        // Paused, the big cover steps back a little; on the record, it turns with it.
+        const tf = S.mode === 'Vinyl' ? 'rotate(' + (S.spin % 360).toFixed(2) + 'deg)' : S.playing || S.mode !== 'Column' ? '' : 'scale(.88)';
+        if (tf !== artShown) { artShown = tf; art.style.transform = tf; }
     }
+    let artShown = null;
 
     $('bPlay').addEventListener('click', () => post({ type: 'toggle' }));
     $('bPrev').addEventListener('click', () => post({ type: 'prev' }));
     $('bNext').addEventListener('click', () => post({ type: 'next' }));
-    $('bLook').addEventListener('click', () => post({ type: 'look' }));
+    // The looks, listed under their button.
+    for (const [name, about] of LOOKS) {
+        const b = document.createElement('button');
+        b.dataset.look = name;
+        b.appendChild(document.createElement('b')).textContent = name;
+        b.appendChild(document.createElement('span')).textContent = about;
+        looksEl.appendChild(b);
+    }
+    function showLooks(open) {
+        S.looksOpen = open;
+        looksEl.classList.toggle('open', open);
+        bLook.classList.toggle('open', open);
+    }
+    bLook.addEventListener('click', () => showLooks(!S.looksOpen));
+    looksEl.addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        post({ type: 'look', look: b.dataset.look });
+        showLooks(false);
+    });
+    addEventListener('pointerdown', e => { if (S.looksOpen && !e.target.closest('#looks, #bLook')) showLooks(false); }, true);
     $('bClose').addEventListener('click', () => post({ type: 'close' }));
 
     const trackEl = $('track');
@@ -1049,7 +1436,7 @@ void main() {
     trackEl.addEventListener('pointercancel', endDrag);
 
     stage.addEventListener('dblclick', e => {
-        if (e.target.closest('button, .ln, #track, #vis')) return;
+        if (e.target.closest('button, .ln, #track, #vis, #looks')) return;
         post({ type: 'close' });
     });
     addEventListener('mousemove', () => {
@@ -1059,7 +1446,7 @@ void main() {
     addEventListener('keydown', e => {
         S.moved = wallNow();
         switch (e.key) {
-            case 'Escape': post({ type: 'close' }); break;
+            case 'Escape': if (S.looksOpen) showLooks(false); else post({ type: 'close' }); break;
             case ' ': post({ type: 'toggle' }); break;
             case 'ArrowLeft': post({ type: 'skip', d: -5 }); break;
             case 'ArrowRight': post({ type: 'skip', d: 5 }); break;
@@ -1076,9 +1463,14 @@ void main() {
         switch (m.type) {
             case 'open':
                 S.goal = 1;
+                S.openAt = wallNow();
                 if (m.from) S.from = m.from;
                 if (m.radius != null) S.radius = m.radius;
                 if (m.look) setLook(m.look);
+                // Coming out of hiding: the look's background as it is, not still turning into
+                // it (Cinema's sharper canvas would otherwise be resized while growing).
+                if (S.mix <= 0) { S.film = S.mode === 'Cinema' ? 1 : 0; S.tone = S.mode === 'Poster' ? 1 : 0; BG.resize(); }
+                S.cardAt = wallNow() + 0.5; // once out of the notch
                 applyClip();
                 // Out of the notch only once the page is back on screen: its first frames after
                 // being hidden are slow to draw, and still the notch's size they don't show.
@@ -1091,9 +1483,11 @@ void main() {
             case 'close':
                 S.goal = 0;
                 if (m.to) S.from = m.to;
+                if (m.radius != null) S.radius = m.radius;
                 lastWall = wallNow();
                 S.idle = false;
                 document.body.classList.remove('idle');
+                showLooks(false);
                 break;
             case 'look': setLook(m.look); break;
             case 'vis': S.vis = m.style; layout(); break;
@@ -1157,11 +1551,14 @@ void main() {
         if (S.hold > 0 && S.goal) { S.hold--; (S.held || (S.held = [])).push(Math.round(dt * 1000)); }
         else if (S.mix !== S.goal || S.mixV) stepMix(dt);
         // How smoothly it went, in the log: frames, the slowest, and how many took over 20 ms.
-        if (S.mix !== before) (S.anim || (S.anim = [])).push(Math.round(dt * 1000));
+        if (S.mix !== before) {
+            if (!S.anim && S.goal) S.startedAfter = Math.round((wall - S.openAt) * 1000);
+            (S.anim || (S.anim = [])).push(Math.round(dt * 1000));
+        }
         else if (S.anim) {
             const a = S.anim;
             S.anim = null;
-            post({ type: 'log', msg: (S.goal ? 'grew' : 'shrank') + ' in ' + a.length + ' frames, slowest ' + Math.max(...a) + ' ms, '
+            post({ type: 'log', msg: (S.goal ? 'grew (from ' + S.startedAfter + ' ms after the page was told)' : 'shrank') + ' in ' + a.length + ' frames, slowest ' + Math.max(...a) + ' ms, '
                 + a.filter(x => x > 20).length + ' over 20 ms' + (S.held ? ' (held ' + S.held.join(' ') + ')' : '') + ': ' + a.join(' ') });
             S.held = null;
         }
@@ -1186,15 +1583,31 @@ void main() {
         for (let i = 1; i <= 6; i++) bass += S.bands[i];
         S.bass = lerp(S.bass, bass / 6, 1 - Math.exp(-dt * 12));
         bgT += dt * (S.playing ? 1 : 0.3);
+        S.tone = lerp(S.tone, S.mode === 'Poster' ? 1 : 0, 1 - Math.exp(-dt * 3));
+        if (Math.abs(S.tone - (S.mode === 'Poster' ? 1 : 0)) < 0.002) S.tone = S.mode === 'Poster' ? 1 : 0;
+        const filmGoal = S.mode === 'Cinema' ? 1 : 0;
+        S.film = lerp(S.film, filmGoal, 1 - Math.exp(-dt * 2.2));
+        if (Math.abs(S.film - filmGoal) < 0.002) S.film = filmGoal;
+        BG.resize();
         BG.draw(bgT, S.bass, wall);
 
-        if (S.look === 'Flow' && LINES.length) updateFlow(t, dt, wall);
-        else updateColumn(t, dt, wall);
+        // The record: up to speed in about a second, slowing to a stop when paused (10 rpm,
+        // calmer than a real one beside the lyrics).
+        S.spinV = lerp(S.spinV, S.playing ? 1 : 0, 1 - Math.exp(-dt * (S.playing ? 2.5 : 1.6)));
+        S.spin += dt * 60 * S.spinV;
+
+        switch (S.mode) {
+            case 'Flow': updateFlow(t, dt, wall); break;
+            case 'Karaoke': updateKara(t, wall); break;
+            case 'Cinema': updateSubs(t, wall); break;
+            case 'Poster': updatePoster(t, wall); break;
+            default: updateColumn(t, dt, wall);
+        }
         updateControls();
         drawVis(dt);
 
         // The controls and pointer rest after a while without movement.
-        if (!S.idle && S.mix >= 1 && wall - S.moved > 3 && !S.drag && !C.hover) {
+        if (!S.idle && S.mix >= 1 && wall - S.moved > 3 && !S.drag && !C.hover && !S.looksOpen) {
             S.idle = true;
             document.body.classList.add('idle');
         }

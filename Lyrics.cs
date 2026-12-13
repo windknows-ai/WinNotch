@@ -74,7 +74,11 @@ namespace WinNotch
                 if (cached != NotFound)
                 {
                     var lines = Parse(cached);
-                    if (Fits(lines, seconds) && InTitlesLanguage(lines, title)) return lines;
+                    // Lyrics likely in another language are believed only if they were kept
+                    // knowingly (nothing else was found); others were cached before that check.
+                    if (Fits(lines, seconds) && InTitlesLanguage(lines, title)
+                        && (cached.StartsWith(FallbackMark, StringComparison.Ordinal) || !OtherCjkLanguage(lines, title + " " + artist + " " + album)))
+                        return lines;
                 }
                 else if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromDays(3)) return null;
             }
@@ -111,6 +115,44 @@ namespace WinNotch
             return text > 0 && cjk * 3 >= text;
         }
 
+        /// Japanese lyrics for a song whose title, artist and album have no kana (or Korean ones
+        /// without hangul, or the other way round): likely someone's version in another of these
+        /// languages, as LRCLIB has a Japanese 老男孩 under the Chinese one's name and length.
+        /// Such lyrics are used only when nothing else is found: a Japanese song can still have
+        /// a title and artist in kanji and letters only.
+        static bool OtherCjkLanguage(LyricLine[] lines, string names)
+        {
+            if (lines == null) return false;
+            int text = 0, kana = 0, hangul = 0;
+            foreach (var line in lines)
+            {
+                if (line.Text.Length == 0) continue;
+                text++;
+                if (HasKana(line.Text)) kana++;
+                if (HasHangul(line.Text)) hangul++;
+            }
+            if (text == 0) return false;
+            bool kanaNames = HasKana(names), hangulNames = HasHangul(names);
+            return (!kanaNames && kana * 3 >= text) || (kanaNames && kana == 0)
+                || (!hangulNames && hangul * 3 >= text) || (hangulNames && hangul == 0);
+        }
+
+        static bool HasKana(string text)
+        {
+            foreach (char c in text) if (c >= 0x3040 && c <= 0x30FF && c != 0x30FB) return true; // not the middle dot 「・」
+            return false;
+        }
+
+        static bool HasHangul(string text)
+        {
+            foreach (char c in text) if ((c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F)) return true;
+            return false;
+        }
+
+        /// Marks cached lyrics kept although they're likely in another language (nothing else
+        /// was found); the parser passes over it.
+        const string FallbackMark = "[winnotch:other language]\n";
+
         /// Lines with words in them; an exact match with fewer is looked past.
         const int FullLines = 20;
 
@@ -133,9 +175,11 @@ namespace WinNotch
         static string Fetch(string title, string artist, string album, double seconds)
         {
             var json = new JavaScriptSerializer();
+            string names = title + " " + artist + " " + album;
             // An exact match first (it wants the length); a thin one (a few lines, some entries
-            // are only the backing vocals) is kept only if the searches find nothing fuller.
-            string thin = "";
+            // are only the backing vocals) is kept only if the searches find nothing fuller, and
+            // one likely in another language only if they find nothing at all.
+            string thin = "", other = "";
             if (seconds > 0)
             {
                 string exact = Get("get?track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(artist)
@@ -148,8 +192,9 @@ namespace WinNotch
                     string synced = found != null && found.ContainsKey("syncedLyrics") ? found["syncedLyrics"] as string : null;
                     if (!string.IsNullOrEmpty(synced) && InTitlesLanguage(Parse(synced), title))
                     {
-                        if (TextLines(Parse(synced)) >= FullLines) return synced;
-                        thin = synced;
+                        if (OtherCjkLanguage(Parse(synced), names)) other = synced;
+                        else if (TextLines(Parse(synced)) >= FullLines) return synced;
+                        else thin = synced;
                     }
                 }
             }
@@ -166,11 +211,11 @@ namespace WinNotch
             if (seconds > 0) queries.Add("q=" + Uri.EscapeDataString(clean + " " + artist));
             foreach (string query in queries)
             {
-                string found = Search(json, query, seconds, title);
-                if (found == null) return thin.Length > 0 ? thin : null; // a network error
+                string found = Search(json, query, seconds, title, names, ref other);
+                if (found == null) return thin.Length > 0 ? thin : other.Length > 0 ? FallbackMark + other : null; // a network error
                 if (found != "") return TextLines(Parse(found)) >= TextLines(Parse(thin)) ? found : thin;
             }
-            return thin;
+            return thin.Length > 0 ? thin : other.Length > 0 ? FallbackMark + other : "";
         }
 
         static readonly Regex Suffix = new Regex(@"\s*([\(\[（【][^\)\]）】]*[\)\]）】]|-\s*(live|remix|伴奏|现场|live version).*)\s*$", RegexOptions.IgnoreCase);
@@ -189,8 +234,9 @@ namespace WinNotch
         }
 
         /// The synced lyrics of the best search result in the title's language; "" if none; null
-        /// on a network error.
-        static string Search(JavaScriptSerializer json, string query, double seconds, string title)
+        /// on a network error. One likely in another language is passed over, kept in `other`
+        /// (when that's still empty) in case nothing else is found.
+        static string Search(JavaScriptSerializer json, string query, double seconds, string title, string names, ref string other)
         {
             string list = Get("search?" + query);
             if (list == null) return null;
@@ -211,6 +257,7 @@ namespace WinNotch
                     length = Convert.ToDouble(result["duration"], CultureInfo.InvariantCulture);
                 double gap = seconds > 0 && length > 0 ? Math.Abs(length - seconds) : 0;
                 if (seconds > 0 && length > 0 && gap > 5) continue;
+                if (OtherCjkLanguage(Parse(synced), names)) { if (other.Length == 0) other = synced; continue; }
                 int lines = TextLines(Parse(synced));
                 if (lines > bestLines || (lines == bestLines && gap < bestGap)) { bestLines = lines; bestGap = gap; best = synced; }
             }

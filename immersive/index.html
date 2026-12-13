@@ -40,16 +40,34 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
     opacity: 0; transition: opacity .9s ease; }
 #art .pic.on { opacity: 1; }
 #art .pic.blank { display: flex; align-items: center; justify-content: center; }
-.flow #art { border-radius: calc(var(--u) * 9); }
+
+/* Vinyl: the cover is the label of a record turning under a tone arm; the shine stays put. */
+#disc { border-radius: 50%; opacity: 0; pointer-events: none; }
+.vinyl #disc { opacity: 1; }
+#disc .rec { position: absolute; inset: 0; border-radius: 50%;
+    background:
+        repeating-radial-gradient(circle at 50% 50%, rgba(255,255,255,.045) 0, rgba(255,255,255,.045) 1px, rgba(0,0,0,0) 1.6px, rgba(0,0,0,0) 3.2px),
+        radial-gradient(circle at 50% 50%, #161618 0%, #0c0c0d 41%, #19191b 43%, #0b0b0c 60%, #141416 97%, #262628 100%);
+    box-shadow: 0 calc(var(--u) * 30) calc(var(--u) * 80) rgba(0,0,0,.5), 0 calc(var(--u) * 4) calc(var(--u) * 14) rgba(0,0,0,.3); }
+#disc .shine { position: absolute; inset: 0; border-radius: 50%; mix-blend-mode: screen;
+    background: conic-gradient(from 30deg, rgba(255,255,255,0) 0deg, rgba(255,255,255,.13) 28deg, rgba(255,255,255,0) 62deg,
+        rgba(255,255,255,0) 180deg, rgba(255,255,255,.09) 210deg, rgba(255,255,255,0) 244deg); }
+.vinyl #art { border-radius: 50%; transition: left .7s var(--ease), top .7s var(--ease), width .7s var(--ease), height .7s var(--ease), opacity .5s ease, border-radius .7s var(--ease); }
+.vinyl #art .pic { box-shadow: inset 0 0 0 calc(var(--u) * 1.5) rgba(0,0,0,.35); }
+#art::after { content: ''; position: absolute; left: 50%; top: 50%; width: 9%; height: 9%; border-radius: 50%;
+    transform: translate(-50%, -50%); background: #0b0b0c; box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); opacity: 0; transition: opacity .5s ease; }
+.vinyl #art::after { opacity: 1; }
+#arm { opacity: 0; pointer-events: none; transform-origin: 50% 9%; transform: rotate(-4deg);
+    transition: left .7s var(--ease), top .7s var(--ease), width .7s var(--ease), height .7s var(--ease), opacity .5s ease, transform 1.4s cubic-bezier(.45, 0, .2, 1); }
+.vinyl #arm { opacity: 1; }
+.vinyl.playing #arm { transform: rotate(24deg); }
+#arm svg { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 calc(var(--u) * 10) calc(var(--u) * 14) rgba(0,0,0,.45)); }
 
 /* Title and artist. */
 #meta { display: flex; flex-direction: column; justify-content: flex-start; overflow: hidden; }
 #title { font-family: var(--display); font-weight: 650; font-size: calc(var(--u) * 25); line-height: 1.25;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -.005em; }
 #artist { font-size: calc(var(--u) * 19); line-height: 1.3; opacity: .62; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: calc(var(--u) * 3); }
-.flow #meta { justify-content: center; }
-.flow #title { font-size: calc(var(--u) * 21); }
-.flow #artist { font-size: calc(var(--u) * 16.5); }
 
 /* The progress bar and times. */
 #bar { }
@@ -73,14 +91,24 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #bPlay svg { width: 56%; height: 56%; }
 
 #vis { pointer-events: auto; cursor: pointer; }
-.flow #vis { opacity: .5; }
+.flow #vis, .karaoke #vis, .poster #vis { opacity: .5; }
+
+/* Each look shows its own lyrics; the others fade out. */
+#lyrics, #flowBox, #flowNext, #kara, #subs, #poster { opacity: 0; pointer-events: none; }
+.column #lyrics, .vinyl #lyrics, .flow #flowBox, .karaoke #kara, .cinema #subs, .poster #poster { opacity: 1; }
+.flow #flowNext { opacity: .42; }
+
+/* Small cover in the corner (Flow, Karaoke, Poster). */
+.flow #art, .karaoke #art, .poster #art { border-radius: calc(var(--u) * 9); }
+.flow #meta, .karaoke #meta, .poster #meta { justify-content: center; }
+.flow #title, .karaoke #title, .poster #title { font-size: calc(var(--u) * 21); }
+.flow #artist, .karaoke #artist, .poster #artist { font-size: calc(var(--u) * 16.5); }
 
 /* The lyrics, in a column. */
-#lyrics { overflow: visible; pointer-events: none; }
-#col { position: absolute; inset: 0; pointer-events: auto;
+#lyrics { overflow: visible; }
+#col { position: absolute; inset: 0; pointer-events: none;
     -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 82%, transparent 100%); }
-.flow #lyrics { opacity: 0; pointer-events: none; }
-.flow #col { pointer-events: none; }
+.column #col, .vinyl #col { pointer-events: auto; }
 .ln { position: absolute; left: 0; top: 0; width: 100%; box-sizing: border-box;
     font-family: var(--display); font-weight: 700; line-height: 1.24; letter-spacing: -.012em;
     padding: .2em .32em; margin-left: -.32em; border-radius: .32em; transform-origin: 0 50%;
@@ -103,8 +131,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .dots i { display: block; width: .34em; height: .34em; border-radius: 50%; background: #fff; opacity: .25; }
 
 /* The lyrics, one line at a time. */
-#flowBox { display: flex; align-items: center; justify-content: center; pointer-events: none; }
-.column #flowBox, .column #flowNext { opacity: 0; }
+#flowBox { display: flex; align-items: center; justify-content: center; }
 .fl { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; flex-wrap: wrap; align-content: center;
     justify-content: center; row-gap: .12em; font-family: var(--display); font-weight: 700; line-height: 1.28;
     letter-spacing: -.01em; transition: opacity .5s ease, filter .5s ease, transform .6s var(--ease); }
@@ -114,19 +141,113 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .fw.small { font-size: .5em; font-weight: 600; }
 .fbr { flex-basis: 100%; height: 0; }
 .ftr { flex-basis: 100%; font-size: .36em; font-weight: 600; opacity: .6; margin-top: .5em; letter-spacing: 0; padding: 0 .4em; }
-#flowNext { text-align: center; font-family: var(--display); font-weight: 600; opacity: .4; white-space: nowrap; overflow: hidden;
-    text-overflow: ellipsis; font-size: calc(var(--u) * 22); transition: opacity .5s ease; }
-.flow #flowNext { opacity: .42; }
+#flowNext { text-align: center; font-family: var(--display); font-weight: 600; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; font-size: calc(var(--u) * 22); }
 
-/* Top right: the lyrics' look, and back into the notch. */
+/* Karaoke: two lines taking turns, left and right; the one being sung fills in color. */
+#kara { font-family: var(--display); font-weight: 750; letter-spacing: -.005em; }
+.ks { position: absolute; left: 0; right: 0; display: flex; flex-direction: column;
+    transition: opacity .45s ease, transform .6s var(--ease); }
+.ks.right { align-items: flex-end; }
+.ks.left { align-items: flex-start; }
+.ks.gone { opacity: 0; transform: translateY(-.25em); }
+.ks.new { opacity: 0; transform: translateY(.3em); transition: none; }
+.kl { position: relative; white-space: pre; line-height: 1.3; }
+.ks.left .kl { transform-origin: 0 50%; }
+.ks.right .kl { transform-origin: 100% 50%; }
+.kb { color: rgba(255,255,255,.92); text-shadow: 0 0 .05em rgba(0,0,0,.55), 0 .04em .14em rgba(0,0,0,.35); }
+.kf { position: absolute; left: 0; top: 0; color: var(--hi, #9cf); clip-path: inset(0 100% 0 0);
+    text-shadow: 0 0 .05em rgba(0,0,0,.4), 0 0 .3em var(--glow, rgba(120,180,255,.5)); }
+.ktr { font-size: .42em; font-weight: 600; opacity: .62; margin-top: .3em; letter-spacing: 0; }
+#kara .dots { font-size: .5em; }
+
+/* Cinema: black bars above and below; the lyrics as subtitles; the controls in the bar. */
+.bars { position: absolute; left: 0; right: 0; background: #000; pointer-events: none;
+    transition: transform .9s var(--ease); }
+#barTop { top: 0; transform: translateY(-101%); }
+#barBottom { bottom: 0; transform: translateY(101%); }
+.cinema #barTop, .cinema #barBottom { transform: none; }
+#subs { text-align: center; }
+.sub { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center;
+    transition: opacity .45s ease, filter .45s ease; }
+.sub.gone { opacity: 0; filter: blur(calc(var(--u) * 3)); transition: opacity .25s ease, filter .25s ease; }
+.sub.new { opacity: 0; filter: blur(calc(var(--u) * 3)); transition: none; }
+/* Set like a film's subtitles: a warm white, medium weight, a little tracking, a soft shadow. */
+.sl { font-family: var(--text); font-weight: 500; line-height: 1.4; max-width: 100%; letter-spacing: .03em;
+    text-shadow: 0 .03em .06em rgba(0,0,0,.85), 0 0 .5em rgba(0,0,0,.55); }
+.sl span { transition: color .3s ease; color: rgba(246,241,230,.58); }
+.sl span.sung { color: #f6f1e6; }
+.str { font-size: .62em; font-weight: 400; opacity: .8; margin-top: .35em; letter-spacing: .04em; color: #f6f1e6;
+    text-shadow: 0 .04em .08em rgba(0,0,0,.85), 0 0 .5em rgba(0,0,0,.5); }
+
+/* The title card in the middle of the picture. */
+#card { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    pointer-events: none; opacity: 0; transition: left .7s var(--ease), top .7s var(--ease), width .7s var(--ease), height .7s var(--ease); }
+.cinema #card { opacity: var(--show, 0); }
+#card .ct { font-family: var(--display); font-weight: 300; font-size: calc(var(--u) * 50); line-height: 1.25; letter-spacing: .24em;
+    text-indent: .24em; text-transform: uppercase; max-width: 100%; color: #f6f1e6; text-shadow: 0 0 calc(var(--u) * 40) rgba(0,0,0,.4); }
+#card .cr { width: calc(var(--u) * 48); height: 1px; background: rgba(246,241,230,.55); margin: calc(var(--u) * 24) 0 calc(var(--u) * 20); }
+#card .ca { font-size: calc(var(--u) * 13.5); font-weight: 500; letter-spacing: .34em; text-indent: .34em; text-transform: uppercase;
+    color: #f6f1e6; opacity: .72; white-space: nowrap; }
+
+/* The top bar: the title, small and widely spaced. */
+.cinema #meta { justify-content: center; }
+.cinema #title { font-size: calc(var(--u) * 13.5); font-weight: 600; letter-spacing: .3em; text-transform: uppercase; color: #f6f1e6; }
+.cinema #artist { font-size: calc(var(--u) * 11.5); letter-spacing: .22em; text-transform: uppercase; margin-top: calc(var(--u) * 4); opacity: .5; }
+.cinema #art { opacity: 0; }
+.cinema #vis { opacity: 0 !important; pointer-events: none; }
+/* The bottom bar: the timeline on the picture's edge, the times at its ends, the buttons between. */
+.cinema #rail { height: calc(var(--u) * 2); border-radius: 0; background: rgba(246,241,230,.14); }
+.cinema #fill { border-radius: 0; background: rgba(246,241,230,.8); }
+.cinema #track:hover #rail, .cinema #track.drag #rail { height: calc(var(--u) * 5); }
+.cinema #times { position: absolute; left: 3.5%; right: 3.5%; top: var(--timesTop, 40px); margin: 0; font-size: calc(var(--u) * 12.5);
+    letter-spacing: .12em; transition: opacity .6s ease; }
+body.idle .cinema #bar { opacity: .6 !important; }
+body.idle .cinema #times { opacity: 0; }
+.cinema #buttons { gap: calc(var(--u) * 22); }
+.cinema #buttons button { width: calc(var(--u) * 36); height: calc(var(--u) * 36); }
+.cinema #buttons svg { fill: #f6f1e6; }
+.cinema #bPlay { width: calc(var(--u) * 42) !important; height: calc(var(--u) * 42) !important; }
+/* Grain comes from the film frame itself here. */
+#grain { transition: opacity .8s ease; }
+.cinema #grain { opacity: .03; }
+
+/* Poster: the line huge and flush left, words appearing as they're sung; its number behind. */
+#poster { font-family: var(--display); font-weight: 800; letter-spacing: -.035em; line-height: 1.02; }
+.pl { position: absolute; left: 0; top: 0; right: 0; transition: opacity .5s ease, transform .7s var(--ease); }
+.pl.gone { opacity: 0; transform: translateY(-.35em); }
+.pw { display: inline-block; white-space: pre; will-change: transform, opacity; }
+.ptr { font-family: var(--text); font-size: .2em; font-weight: 600; letter-spacing: 0; opacity: .7; margin-top: .9em; line-height: 1.3; }
+#pnum { position: absolute; font-family: var(--display); font-weight: 800; letter-spacing: -.04em; line-height: 1;
+    color: transparent; -webkit-text-stroke: calc(var(--u) * 2) rgba(255,255,255,.2); text-align: right;
+    opacity: 0; pointer-events: none; transition: opacity .5s ease; font-variant-numeric: tabular-nums; }
+.poster #pnum { opacity: 1; }
+
+/* Top right: the look, and back into the notch. */
 #corner { position: absolute; display: flex; gap: calc(var(--u) * 12); align-items: center; }
 #corner button { height: calc(var(--u) * 40); border-radius: 99px; background: rgba(255,255,255,.1);
     -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); transition: background .2s ease, transform .2s ease; }
 #corner button:hover { background: rgba(255,255,255,.18); }
 #corner button:active { transform: scale(.95); }
-#bLook { padding: 0 calc(var(--u) * 16); font-size: calc(var(--u) * 14.5); }
-#bLook span { opacity: .65; }
+#bLook { padding: 0 calc(var(--u) * 14) 0 calc(var(--u) * 16); font-size: calc(var(--u) * 14.5); display: flex; align-items: center; gap: calc(var(--u) * 6); }
 #bLook b { font-weight: 600; }
+#bLook svg { width: calc(var(--u) * 14); height: calc(var(--u) * 14); fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: .7;
+    transition: transform .3s var(--ease); }
+#bLook.open svg { transform: rotate(180deg); }
+
+/* The looks, listed under the button. */
+#looks { position: absolute; display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--u) * 6); padding: calc(var(--u) * 8);
+    border-radius: calc(var(--u) * 20); background: rgba(20,20,22,.55); -webkit-backdrop-filter: blur(30px) saturate(160%); backdrop-filter: blur(30px) saturate(160%);
+    box-shadow: 0 calc(var(--u) * 20) calc(var(--u) * 50) rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.08);
+    opacity: 0; transform: translateY(calc(var(--u) * -8)) scale(.96); transform-origin: 100% 0; pointer-events: none;
+    transition: opacity .22s ease, transform .3s var(--ease); }
+#looks.open { opacity: 1; transform: none; pointer-events: auto; }
+#looks button { display: flex; flex-direction: column; align-items: flex-start; text-align: left; width: calc(var(--u) * 172);
+    padding: calc(var(--u) * 10) calc(var(--u) * 12); border-radius: calc(var(--u) * 13); transition: background .15s ease; }
+#looks button:hover { background: rgba(255,255,255,.09); }
+#looks button.on { background: rgba(255,255,255,.16); }
+#looks b { font-size: calc(var(--u) * 14.5); font-weight: 600; }
+#looks span { font-size: calc(var(--u) * 12); opacity: .6; margin-top: calc(var(--u) * 2); line-height: 1.3; }
 #bClose { width: calc(var(--u) * 40); display: flex; align-items: center; justify-content: center; }
 #bClose svg { width: 46%; height: 46%; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -141,7 +262,10 @@ body.idle #corner { opacity: 0; }
 #empty .big { font-family: var(--display); font-weight: 650; font-size: calc(var(--u) * 34); }
 #empty .small { font-size: calc(var(--u) * 18); opacity: .6; margin-top: calc(var(--u) * 12); }
 .none #empty { display: flex; }
-.none #art, .none #meta, .none #bar, .none #buttons, .none #vis, .none #lyrics, .none #flowBox, .none #flowNext { opacity: 0 !important; pointer-events: none; }
+.none #art, .none #meta, .none #bar, .none #buttons, .none #vis, .none #lyrics, .none #flowBox, .none #flowNext,
+.none #kara, .none #subs, .none #poster, .none #pnum, .none #disc, .none #arm, .none #card { opacity: 0 !important; pointer-events: none; }
+.none .bars { transform: translateY(-101%) !important; }
+.none #barBottom { transform: translateY(101%) !important; }
 </style>
 </head>
 <body>
@@ -151,11 +275,26 @@ body.idle #corner { opacity: 0; }
     <div id="shade"></div>
 
     <div id="scene">
+    <div id="barTop" class="bars"></div>
+    <div id="barBottom" class="bars"></div>
+    <div id="pnum" class="box"></div>
     <div id="lyrics" class="box"><div id="col"></div></div>
     <div id="flowBox" class="box"></div>
     <div id="flowNext" class="box"></div>
+    <div id="kara" class="box"></div>
+    <div id="subs" class="box"></div>
+    <div id="card" class="box"><div class="ct"></div><div class="cr"></div><div class="ca"></div></div>
+    <div id="poster" class="box"></div>
 
+    <div id="disc" class="box"><div class="rec"></div><div class="shine"></div></div>
     <div id="art" class="box"><div class="pic"></div><div class="pic"></div></div>
+    <div id="arm" class="box"><svg viewBox="0 0 60 300">
+        <defs><linearGradient id="armMetal" x1="0" x2="1"><stop offset="0" stop-color="#9a9ca2"/><stop offset=".5" stop-color="#e9eaee"/><stop offset="1" stop-color="#8b8d93"/></linearGradient></defs>
+        <circle cx="30" cy="27" r="25" fill="#1b1b1e" stroke="rgba(255,255,255,.14)" stroke-width="1.5"/>
+        <circle cx="30" cy="27" r="13" fill="url(#armMetal)"/>
+        <path d="M30 27 L30 205 Q30 228 22 246" fill="none" stroke="url(#armMetal)" stroke-width="5.5" stroke-linecap="round"/>
+        <rect x="9" y="240" width="22" height="42" rx="4" transform="rotate(20 20 261)" fill="#202024" stroke="rgba(255,255,255,.22)" stroke-width="1.2"/>
+    </svg></div>
     <div id="meta" class="box"><div id="title"></div><div id="artist"></div></div>
     <div id="bar" class="box chrome">
         <div id="track"><div id="rail"><div id="fill"></div></div></div>
@@ -169,9 +308,10 @@ body.idle #corner { opacity: 0; }
     <canvas id="vis" class="box chrome"></canvas>
 
     <div id="corner">
-        <button id="bLook" title="How the lyrics are set (L)"><span>Lyrics · </span><b id="lookName">Column</b></button>
+        <button id="bLook" title="Look (L for the next one)"><b id="lookName">Column</b><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
         <button id="bClose" title="Back into the notch (Esc)"><svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
     </div>
+    <div id="looks"></div>
 
     <div id="empty"><div class="big" id="emptyBig">Nothing playing</div><div class="small">Play something in any app and it shows up here.</div></div>
     </div>

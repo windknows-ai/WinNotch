@@ -28,7 +28,7 @@ namespace WinNotch
 
         void ToggleTerminal()
         {
-            if (terminal == null || terminal.IsDisposed) terminal = new QuickTerminal();
+            if (terminal == null || terminal.IsDisposed) NewTerminal();
             if (terminal.Visible && terminal.ContainsFocus) { terminal.HideTerminal(); return; }
             float s = displayScale;
             int w = (int)Math.Round(Math.Min(780 * s, screen.Width - 40 * s)), h = (int)Math.Round(340 * s);
@@ -37,8 +37,15 @@ namespace WinNotch
             float drop = NotchH + (dTarget > 0.5 && KeepDetail ? DetailHeight : 0) + 10;
             var bounds = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y + (int)Math.Round(drop * s), w, h);
             terminal.ShowTerminal(bounds, s);
+            ScriptWindow("terminal", true, bounds);
             // Above the notch, which keeps itself on top of everything else.
             Native.SetWindowPos(Handle, terminal.Handle, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        }
+
+        void NewTerminal()
+        {
+            terminal = new QuickTerminal();
+            terminal.Hidden += () => ScriptWindow("terminal", false, Rectangle.Empty);
         }
 
         void CloseTerminal()
@@ -134,7 +141,7 @@ namespace WinNotch
             Native.SetWindowTheme(output.Handle, "DarkMode_Explorer", null);
         }
 
-        internal void ShowTerminal(Rectangle bounds, float scale)
+        internal void ShowTerminal(Rectangle bounds, float scale, bool activate = true)
         {
             if (scale != dpi || output.Font == null || output.Font.Size != 13 * scale)
             {
@@ -146,11 +153,14 @@ namespace WinNotch
             }
             Bounds = bounds;
             LayoutInput();
-            Opacity = 0;
-            if (!Visible) Show();
-            Activate();
-            input.Focus();
-            fade.Start();
+            if (activate)
+            {
+                Opacity = 0;
+                if (!Visible) Show();
+                Activate();
+                input.Focus();
+                fade.Start();
+            }
             if (shell == null || shell.HasExited) StartShell();
         }
 
@@ -158,6 +168,33 @@ namespace WinNotch
         {
             fade.Stop();
             Hide();
+            if (Hidden != null) Hidden();
+        }
+
+        public event Action Hidden;
+
+        /// Playing a script: shown at once under everything, so it can be filmed from before it's
+        /// opened; opened, it comes forward as usual.
+        internal void Warm(Rectangle bounds, float scale)
+        {
+            ShowTerminal(bounds, scale, false);
+            Opacity = 1;
+            // HWND_BOTTOM, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+            Native.SetWindowPos(Handle, new IntPtr(1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040);
+        }
+
+        /// Playing a script: a key typed into the line.
+        internal void ScriptType(string text)
+        {
+            input.SelectionStart = input.TextLength;
+            input.SelectedText = text;
+        }
+
+        internal void ScriptEnter()
+        {
+            string command = input.Text;
+            input.Clear();
+            Run(command);
         }
 
         internal void Shutdown()

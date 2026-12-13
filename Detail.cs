@@ -79,6 +79,8 @@ namespace WinNotch
         float detailWTarget;               // the notch's width with the detail open
         double dwellSince = -1;
         bool dwellBlocked;                 // a page was just clicked shut: no dwell until the pointer leaves
+        bool hoverBlocked;                 // a popup was just used up by a click on it: the notch doesn't open
+                                           // under the pointer (hiding what the click did) until it leaves
 
         readonly History cpuHistory = new History(), memHistory = new History(), gpuHistory = new History();
         readonly History downHistory = new History(), upHistory = new History();
@@ -463,8 +465,17 @@ namespace WinNotch
             // The process list takes the bottom of the card; the chart the rest.
             float listH = group == Group.Cpu || group == Group.Ram || group == Group.Gpu ? ProcessMonitor.Shown * 15 * s + 6 * s : 0;
             float chartTop = subBottom + 4 * s;
-            var chart = new RectangleF(x, chartTop, xr - x, r.Bottom - pad - listH - chartTop);
+            // The y axis in a column of its own on the left: top, middle, bottom.
+            string[] marks = second != null
+                ? new[] { Rate(NetScale(series)), "0", Rate(NetScale(second)) }
+                : group == Group.Fps ? new[] { Whole(max), Whole(max / 2), "0" }
+                : new[] { "100%", "50%", "0" };
+            int gutter = 0;
+            foreach (string mark in marks) gutter = Math.Max(gutter, Measure(mark, fontSmall));
+            gutter += (int)Math.Round(6 * s);
+            var chart = new RectangleF(x + gutter, chartTop, xr - x - gutter, r.Bottom - pad - listH - chartTop);
             if (chart.Height < 8) return;
+            DrawScale(chart, marks, alpha);
             if (second != null) DrawNetworkChart(chart, series, second, alpha);
             else DrawChart(chart, series, max, color, alpha, true);
             if (listH > 0) DrawTops(tops, new RectangleF(x, chart.Bottom + 6 * s, xr - x, listH - 6 * s), topBytes, color, alpha);
@@ -541,6 +552,23 @@ namespace WinNotch
                 PutText("peak \u2193 " + Rate(downPeak), fontSmall, 120, alpha, (int)Math.Round(r.X + 4 * s), (int)Math.Round(r.Y + 14 * s), -1, true, (int)Math.Round(r.Y));
             if (upPeak > 0)
                 PutText("peak \u2191 " + Rate(upPeak), fontSmall, 120, alpha, (int)Math.Round(r.X + 4 * s), (int)Math.Round(mid + 14 * s), -1, true, (int)Math.Round(mid));
+        }
+
+        /// Each half of the network chart reaches this much (bytes a second).
+        static float NetScale(float[] values) { return Math.Max(100 * 1024, Peak(values) * 1.15f); }
+
+        /// The y axis, left of the chart and clear of it: the top mark level with its top, the
+        /// middle one centered on the middle line, the bottom one level with the baseline.
+        void DrawScale(RectangleF r, string[] marks, float alpha)
+        {
+            float s = scale;
+            int right = (int)Math.Round(r.X - 6 * s), h = (int)Math.Round(12 * s);
+            int top = (int)Math.Round(r.Y), bottom = (int)Math.Round(r.Bottom);
+            PutText(marks[0], fontSmall, 95, alpha, right, top + h, 1, true, top);
+            PutText(marks[2], fontSmall, 95, alpha, right, bottom, 1, true, bottom - h);
+            if (r.Height < 3 * h) return; // no room for the middle
+            int mid = (int)Math.Round(r.Y + r.Height / 2);
+            PutText(marks[1], fontSmall, 95, alpha, right, mid + h / 2, 1, true, mid - h / 2);
         }
 
         /// One half of the network chart: the line from the axis (up, or down when flipped), a

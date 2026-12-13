@@ -11,12 +11,18 @@
 // This side owns the window and the song: it tells the page what's playing (title, cover,
 // lyrics, position, the spectrum) and does what the page asks (play, pause, seek, close).
 // The page draws everything: the cover's colors flowing behind, the cover and controls, and
-// the lyrics in one of two looks (L, or the button at the top right):
-//   Column  the lyrics in a column beside the cover, gliding up line by line with the lines
-//           below following a moment later, each word lighting up as it's sung, the lines
-//           further away smaller and out of focus; click a line to play from there
-//   Flow    one line at a time, large in the middle, each word springing into place as it's
-//           sung; the line before blows away out of focus
+// the lyrics in one of six looks (L goes to the next; the button at the top right lists them):
+//   Column   the lyrics in a column beside the cover, gliding up line by line with the lines
+//            below following a moment later, each word lighting up as it's sung, the lines
+//            further away smaller and out of focus; click a line to play from there
+//   Flow     one line at a time, large in the middle, each word springing into place as it's
+//            sung; the line before blows away out of focus
+//   Vinyl    the column, beside a record turning under a tone arm, the cover as its label
+//   Karaoke  two lines taking turns, left and right, filled in the cover's color as they're sung
+//   Cinema   the cover as a widescreen film frame (slow camera drift, soft focus, a film grade,
+//            grain) between black bars, the lyrics as subtitles, a title card as a song starts
+//   Poster   the line set huge and flush left on a two-tone background, words appearing as
+//            they're sung, the line's number large and outlined behind
 // Lyrics only time whole lines, so the words are timed by spreading the line over about how
 // long it takes to sing it.
 //
@@ -46,7 +52,7 @@ using Microsoft.Web.WebView2.Core;
 namespace WinNotch
 {
     /// How the lyrics are set in the full screen view.
-    enum LyricLook { Column, Flow }
+    enum LyricLook { Column, Flow, Vinyl, Karaoke, Cinema, Poster }
 
     sealed partial class NotchWindow
     {
@@ -66,7 +72,17 @@ namespace WinNotch
         void OpenImmersiveView()
         {
             if (immersive == null) immersive = new ImmersiveView(this);
-            immersive.Open(NotchInScreen());
+            // Out of the shape as it is on screen (the music view the button was pressed in),
+            // so it seems to become the stage while it folds away on top; from the bare notch
+            // only when it's smaller (a shortcut, the tray).
+            var notch = NotchInScreen();
+            float radius = NotchBottom * displayScale;
+            if (shapeNow.Height > notch.Height + 2 * scale && shapeNow.Width > 0)
+            {
+                notch = Rectangle.Round(new RectangleF(origin.X - screen.X + shapeNow.X, origin.Y - screen.Y, shapeNow.Width, shapeNow.Height));
+                radius = shapeRbNow;
+            }
+            immersive.Open(notch, radius);
             // The music view folds away: the screen has it now. The notch stays on top of the
             // view (the view puts it back there when it shows).
             KeepNotchOnTop();
@@ -74,7 +90,7 @@ namespace WinNotch
             if (musicExpanded) CollapseMusic();
             if (dTarget > 0.5) SetDetail(false);
             Evaluate();
-            Program.Log("immersive: open");
+            Program.Log("immersive: open, out of " + notch + " (radius " + radius.ToString("0.#", CultureInfo.InvariantCulture) + ")");
         }
 
         void KeepNotchOnTop()
@@ -93,6 +109,13 @@ namespace WinNotch
         internal void CycleImmersiveLook()
         {
             if (immersiveUp) immersive.NextLook();
+        }
+
+        /// The page as it is now, saved as a PNG (for checking the looks: only the page, never
+        /// the screen behind it).
+        internal void SaveImmersivePage(string path)
+        {
+            if (immersiveUp) immersive.SavePage(path);
         }
 
         double immersiveWarmed = -1000;
@@ -270,10 +293,12 @@ namespace WinNotch
             bool starting, pageReady, quitting, shown, failed;
             public bool Goal;
             Rectangle fromPx;
+            float fromRadius;
             Bitmap shot;
             LyricLook look = LyricLook.Column;
             readonly Timer idle = new Timer { Interval = KeepMinutes * 60 * 1000 };
             readonly Timer hideLate = new Timer { Interval = 1500 };
+            readonly System.Diagnostics.Stopwatch openWatch = new System.Diagnostics.Stopwatch(); // for the log
             readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
 
             // What the page was told last.
@@ -431,17 +456,28 @@ namespace WinNotch
                 visSent = (VisualizerStyle)(-1);
             }
 
-            public void Open(Rectangle from)
+            public void Open(Rectangle from, float radius)
             {
                 if (o.immersiveUp && Goal) { if (shown) Activate(); return; }
                 fromPx = from;
+                fromRadius = radius;
                 idle.Stop();
                 hideLate.Stop();
+                openWatch.Restart();
                 if (!o.immersiveUp)
                 {
-                    // What's on the screen now, under it as it grows (and shrinks back).
+                    // What's on the screen now, under it as it grows (and shrinks back), without
+                    // the notch: the notch stays on top all along and changes meanwhile (the music
+                    // view folds away), so a picture of it would show beside it, and go with a
+                    // jump when the window hides.
                     if (shot != null) shot.Dispose();
-                    shot = Capture(o.screen);
+                    bool unseen = Native.SetWindowDisplayAffinity(o.Handle, 0x11); // WDA_EXCLUDEFROMCAPTURE
+                    if (unseen) Native.DwmFlush();
+                    shot = Program.Script != null ? o.ScriptBackdrop() : Capture(o.screen);
+                    if (unseen) Native.SetWindowDisplayAffinity(o.Handle, 0);
+                    if (Program.Debug && shot != null)
+                        Program.Log("immersive: screen taken in " + openWatch.ElapsedMilliseconds + " ms; notch in it: " + (unseen ? "left out" : "can't leave it out")
+                            + ", its place " + BlackShare(shot, o.NotchInScreen()).ToString("0.00", CultureInfo.InvariantCulture) + " black");
                 }
                 // (Otherwise it's still shrinking away: it grows back from where it is.)
                 Goal = true;
@@ -452,19 +488,33 @@ namespace WinNotch
                 else
                 {
                     Activate();
-                    Post("{\"type\":\"open\"," + RectJson("from", fromPx) + "}");
+                    Post("{\"type\":\"open\"," + RectJson("from", fromPx) + ",\"radius\":" + Num(fromRadius) + "}");
                 }
+            }
+
+            /// Playing a script: the window's shown at once, under everything, with the made-up
+            /// desktop's picture, so it's filmed from before it opens (ffmpeg takes a moment to start).
+            void Prestage()
+            {
+                if (form == null || form.Visible) return;
+                form.Shot = o.ScriptBackdrop();
+                var r = o.screen;
+                Native.SetWindowPos(form.Handle, new IntPtr(1), r.X, r.Y, r.Width, r.Height, 0x0010 | 0x0040); // HWND_BOTTOM, SWP_NOACTIVATE | SWP_SHOWWINDOW
+                form.Invalidate();
+                o.ScriptStageReady(form);
             }
 
             /// The window over the screen, the page told to grow out of the notch.
             void Show()
             {
+                long before = openWatch.ElapsedMilliseconds;
                 form.Shot = shot;
                 var r = o.screen;
                 form.Invalidate();
                 Native.SetWindowPos(form.Handle, IntPtr.Zero, r.X, r.Y, r.Width, r.Height, 0x0004 | 0x0010);
                 form.Show();
                 form.Update();
+                long painted = openWatch.ElapsedMilliseconds;
                 form.TopMost = true;
                 form.Activate();
                 controller.Bounds = form.ClientRectangle;
@@ -472,9 +522,13 @@ namespace WinNotch
                 try { controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); } catch { }
                 o.KeepNotchOnTop();
                 shown = true;
+                o.ScriptWindow("stage", true, r);
+                if (Program.Debug)
+                    Program.Log("immersive: shown " + before + " ms after the click; the window painted in " + (painted - before)
+                        + " ms, up in " + (openWatch.ElapsedMilliseconds - before) + " ms");
                 Pump();
                 Post("{\"type\":\"open\"," + RectJson("from", fromPx)
-                    + ",\"radius\":" + Num(NotchBottom * o.displayScale)
+                    + ",\"radius\":" + Num(fromRadius)
                     + ",\"look\":\"" + look + "\"}");
             }
 
@@ -491,7 +545,7 @@ namespace WinNotch
                 Goal = false;
                 fromPx = to;
                 if (!shown) { Hide(); return; } // never got as far as showing
-                Post("{\"type\":\"close\"," + RectJson("to", to) + "}");
+                Post("{\"type\":\"close\"," + RectJson("to", to) + ",\"radius\":" + Num(NotchBottom * o.displayScale) + "}");
                 hideLate.Start();
             }
 
@@ -505,6 +559,7 @@ namespace WinNotch
                     form.Hide();
                     form.Shot = null;
                 }
+                if (shown) o.ScriptWindow("stage", false, Rectangle.Empty);
                 shown = false;
                 if (shot != null) { shot.Dispose(); shot = null; }
                 o.immersiveUp = false;
@@ -537,9 +592,53 @@ namespace WinNotch
                 catch (Exception ex) { Program.Log("immersive: can't capture the screen: " + ex.Message); return null; }
             }
 
+            /// How much of a part of the picture is pure black, as the notch is (for the log).
+            static double BlackShare(Bitmap b, Rectangle r)
+            {
+                r.Intersect(new Rectangle(0, 0, b.Width, b.Height));
+                if (r.Width <= 0 || r.Height <= 0) return 0;
+                var data = b.LockBits(r, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                try
+                {
+                    var row = new int[r.Width];
+                    long black = 0;
+                    for (int y = 0; y < r.Height; y++)
+                    {
+                        Marshal.Copy(new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), row, 0, r.Width);
+                        foreach (int px in row) if ((px & 0xFFFFFF) == 0) black++;
+                    }
+                    return (double)black / ((long)r.Width * r.Height);
+                }
+                finally { b.UnlockBits(data); }
+            }
+
+            public async void SavePage(string path)
+            {
+                if (controller == null || !shown) return;
+                try
+                {
+                    using (var file = File.Create(path))
+                        await controller.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, file);
+                    Program.Log("immersive: saved the page (" + look + ") to " + path);
+                }
+                catch (Exception ex) { Program.Log("immersive: can't save the page: " + ex.Message); }
+            }
+
             public void NextLook()
             {
-                look = look == LyricLook.Column ? LyricLook.Flow : LyricLook.Column;
+                SetLook((LyricLook)(((int)look + 1) % Enum.GetValues(typeof(LyricLook)).Length));
+            }
+
+            /// A look picked from the page's menu (by name); anything unknown changes nothing.
+            void SetLook(string name)
+            {
+                LyricLook picked;
+                if (Enum.TryParse(name ?? "", out picked) && Enum.IsDefined(typeof(LyricLook), picked)) SetLook(picked);
+            }
+
+            void SetLook(LyricLook next)
+            {
+                look = next;
                 Settings.Set("immersiveLook", look.ToString());
                 Program.Log("immersive: lyrics " + look);
                 Post("{\"type\":\"look\",\"look\":\"" + look + "\"}");
@@ -589,6 +688,7 @@ namespace WinNotch
                         pageReady = true;
                         ForgetSent();
                         Program.Log("immersive: page ready");
+                        if (Program.Script != null && !shown) Prestage();
                         if (Goal && o.immersiveUp && !shown && !failed) Show();
                         break;
                     case "hidden":
@@ -600,7 +700,10 @@ namespace WinNotch
                     case "next": if (np != null && np.CanNext) o.media.Next(np.Id); break;
                     case "seek": SeekTo(Number(m, "t")); break;
                     case "skip": if (np != null) SeekTo(np.PositionNow.TotalSeconds + Number(m, "d")); break;
-                    case "look": NextLook(); break;
+                    case "look":
+                        object name;
+                        if (m.TryGetValue("look", out name)) SetLook(name as string); else NextLook();
+                        break;
                     case "vis": o.CycleVisualizer(); o.visNameUntil = o.Now + 1.4; break;
                     case "log":
                         object text;

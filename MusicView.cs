@@ -66,6 +66,7 @@ namespace WinNotch
             get
             {
                 if (detailPage == DetailPage.Shelf) return shelfPinned || fileDragOver;
+                if (PageHeld) return true; // pinned from the header
                 // Opened from the menu, it waits for the pointer; once the pointer has been on
                 // it, it closes when the pointer leaves, like the charts.
                 if (detailPage == DetailPage.Timer) return timerPinned && !timerVisited;
@@ -149,6 +150,7 @@ namespace WinNotch
                 expandMix = 0;
                 if (detailPage == DetailPage.Charts) musicPinned = false;
             }
+            pageHeld = false; // folded away: whatever comes next opens unpinned
             if (pendingPage.HasValue)
             {
                 detailPage = pendingPage.Value;

@@ -28,10 +28,17 @@ namespace WinNotch
         public bool Active;    // playing right now
         public readonly List<object> Sessions = new List<object>(); // IAudioSessionControl2 RCWs
 
+        // Made up, for scripts: no sessions; these instead.
+        public bool Fake;
+        public float FakeVolume;
+        public bool FakeMuted;
+        public Bitmap Icon;
+
         public float Volume
         {
             get
             {
+                if (Fake) return FakeVolume;
                 foreach (var session in Sessions)
                 {
                     var volume = session as AudioSessions.ISimpleAudioVolume;
@@ -46,6 +53,7 @@ namespace WinNotch
         {
             get
             {
+                if (Fake) return FakeMuted;
                 foreach (var session in Sessions)
                 {
                     var volume = session as AudioSessions.ISimpleAudioVolume;
@@ -60,6 +68,12 @@ namespace WinNotch
         {
             get
             {
+                if (Fake)
+                {
+                    if (!Active || FakeMuted) return 0;
+                    double t = Environment.TickCount / 1000.0 + Key.Length;
+                    return (float)(0.4 + 0.3 * Math.Abs(Math.Sin(t * 3.1)) + 0.15 * Math.Sin(t * 11.3));
+                }
                 float most = 0;
                 foreach (var session in Sessions)
                 {
@@ -73,6 +87,7 @@ namespace WinNotch
 
         public void SetVolume(float level)
         {
+            if (Fake) { FakeVolume = Math.Max(0, Math.Min(1, level)); return; }
             var context = Guid.Empty;
             foreach (var session in Sessions)
             {
@@ -83,6 +98,7 @@ namespace WinNotch
 
         public void SetMute(bool mute)
         {
+            if (Fake) { FakeMuted = mute; return; }
             var context = Guid.Empty;
             foreach (var session in Sessions)
             {
@@ -335,13 +351,47 @@ namespace WinNotch
             mixerTick.Start();
         }
 
+        List<AppAudio> demoMixer;
+
         void RefreshMixer()
         {
+            if (Program.Script != null)
+            {
+                // A script's: made-up apps, kept as they're changed.
+                if (demoMixer == null)
+                    demoMixer = new List<AppAudio>
+                    {
+                        DemoApp("music", "Music", "\uE8D6", Color.FromArgb(250, 45, 85), 0.8f, true),
+                        DemoApp("call", "Video call", "\uE714", Color.FromArgb(40, 170, 90), 0.7f, true),
+                        DemoApp("browser", "Browser", "\uE774", Color.FromArgb(40, 120, 230), 0.55f, false),
+                        DemoApp("game", "Game", "\uE7FC", Color.FromArgb(130, 80, 220), 0.35f, false),
+                    };
+                mixerApps = new List<AppAudio>(demoMixer);
+                mixerDevice = "Speakers";
+                return;
+            }
             string device;
             var apps = AudioSessions.Read(out device);
             foreach (var app in mixerApps) app.Release();
             mixerApps = apps;
             mixerDevice = device;
+        }
+
+        static AppAudio DemoApp(string key, string name, string glyph, Color color, float volume, bool active)
+        {
+            var icon = new Bitmap(36, 36, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(icon))
+            using (var path = RoundRect(new RectangleF(0, 0, 36, 36), 9))
+            using (var brush = new SolidBrush(color))
+            using (var font = new Font("Segoe MDL2 Assets", 18, GraphicsUnit.Pixel))
+            using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                g.FillPath(brush, path);
+                g.DrawString(glyph, font, Brushes.White, new RectangleF(0, 1, 36, 36), format);
+            }
+            return new AppAudio { Key = key, Name = name, Active = active, Fake = true, FakeVolume = volume, Icon = icon };
         }
 
         void ReleaseMixer()
@@ -403,7 +453,7 @@ namespace WinNotch
                 PutColored(glyph, iconFont, muted ? Color.FromArgb(150, 150, 150) : Color.White, alpha, (int)Math.Round(left + icon / 2), (int)Math.Round(cy + 9 * s), 0, (int)Math.Round(cy - 9 * s));
             else
             {
-                var image = app.Path != null ? FileIcon(app.Path, (int)Math.Round(icon * 2)) : null;
+                var image = app.Icon ?? (app.Path != null ? FileIcon(app.Path, (int)Math.Round(icon * 2)) : null);
                 if (image != null)
                 {
                     var old = cg.InterpolationMode;

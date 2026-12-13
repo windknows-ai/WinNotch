@@ -342,7 +342,7 @@ namespace WinNotch
             x += d + (int)Math.Round(7 * s);
             string text = stopwatch ? Elapsed(SwElapsed, false) : Clock(TimerLeft);
             x = Slot(text, text.Length > 5 ? "8:88:88" : "88:88", x, bottom, alpha, draw, fontValue, running ? 255 : 150);
-            if (draw) AddHeaderHit(new RectangleF(start, rowOffset, x - start, bottom), pt => { if (TimerOpen) CloseTimer(); else OpenTimer(true); });
+            // A click opens the timer's page on release (OnRelease), so a long press can move the group.
             return x;
         }
 
@@ -442,7 +442,7 @@ namespace WinNotch
                 string title = stopwatch ? "Stopwatch" : PhaseName;
                 string status = !running ? "Paused"
                     : stopwatch ? (laps.Count > 0 ? laps.Count + (laps.Count == 1 ? " lap" : " laps") : "")
-                    : "Ends " + DateTime.Now.AddSeconds(TimerLeft).ToString("HH:mm", English);
+                    : "Ends " + Program.Now.AddSeconds(TimerLeft).ToString("HH:mm", English);
                 int titleBottom = (int)Math.Round(rowA + 10 * s), titleTop = (int)Math.Round(rowA - 10 * s);
                 int end = PutText(title, fontValue, 240, alpha, (int)Math.Round(mid), titleBottom, -1, true, titleTop);
                 PutText(status, fontSmall, 130, alpha, end + (int)Math.Round(10 * s), titleBottom, -1, true, titleTop);

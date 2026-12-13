@@ -17,6 +17,9 @@ namespace WinNotch
         /// muted, for the default input.
         public event Action<bool> InputMuteChanged;
 
+        /// Made up (a script plays): nothing's read from or set on the computer's speakers.
+        public bool Fake;
+
         public float Volume { get; private set; }
         public bool OutputMuted { get; private set; }
         public bool InputMuted { get; private set; }
@@ -41,6 +44,7 @@ namespace WinNotch
         /// Returns false if Core Audio isn't available.
         public bool Start()
         {
+            if (Fake) { Volume = 0.5f; return true; }
             try
             {
                 enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
@@ -123,6 +127,12 @@ namespace WinNotch
         /// The output's peak level right now, 0..1 (what's actually playing, after volume).
         public float Peak()
         {
+            if (Fake)
+            {
+                // Music-like: a beat and some wobble.
+                double t = Environment.TickCount / 1000.0;
+                return OutputMuted ? 0 : (float)(0.45 + 0.25 * Math.Pow(Math.Abs(Math.Sin(t * Math.PI * 2)), 3) + 0.1 * Math.Sin(t * 13.7));
+            }
             if (meter == null) return 0;
             try
             {
@@ -136,6 +146,7 @@ namespace WinNotch
         /// Sets the default output's volume, 0..1 (the music view's slider).
         public void SetVolume(float level)
         {
+            if (Fake) { FakeSet(level, OutputMuted, true); return; }
             if (output == null) return;
             try
             {
@@ -148,6 +159,7 @@ namespace WinNotch
         /// Mutes or unmutes the default output (the mixer's speaker).
         public void SetMute(bool mute)
         {
+            if (Fake) { FakeSet(Volume, mute, true); return; }
             if (output == null) return;
             try
             {
@@ -155,6 +167,14 @@ namespace WinNotch
                 output.SetMute(mute, ref context);
             }
             catch { }
+        }
+
+        /// The made-up volume: set, and (notify) reported as a change from the keyboard would be.
+        public void FakeSet(float level, bool muted, bool notify)
+        {
+            Volume = Math.Max(0, Math.Min(1, (float)Math.Round(level, 2)));
+            OutputMuted = muted;
+            if (notify && OutputChanged != null) OutputChanged(Volume, muted);
         }
 
         // AUDIO_VOLUME_NOTIFICATION_DATA: guidEventContext (16), bMuted (4), fMasterVolume (4), ...

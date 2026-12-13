@@ -88,8 +88,20 @@ namespace WinNotch
                     else Tops = null;
                 }
                 catch (Exception e) { Program.Log("sensors: " + e.Message); }
+                if (Program.Script != null) MakeUp();
                 wake.WaitOne(1000);
             }
+        }
+
+        readonly Random madeUp = new Random(7);
+
+        /// Playing a script: calm, believable readings in place of this computer's.
+        void MakeUp()
+        {
+            Func<float, float, float> near = (v, spread) => v + (float)(madeUp.NextDouble() * 2 - 1) * spread;
+            CpuTemp = near(58, 2); CpuClockMHz = near(4600, 120); CpuPowerW = near(42, 4);
+            GpuUsage = near(0.34f, 0.06f); GpuTemp = near(52, 1.5f); GpuClockMHz = near(2100, 60); GpuPowerW = near(96, 8); GpuFan = near(0.32f, 0.02f);
+            GpuMemUsed = near(3.4e9f, 0.1e9f); GpuMemTotal = 8e9f;
         }
 
         // MARK: CPU

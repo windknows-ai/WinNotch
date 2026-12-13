@@ -2,12 +2,14 @@
 # The WebView2 files in lib\ and the full screen page in immersive\ are built into the exe.
 #   .\build.ps1        build
 #   .\build.ps1 run    build, stop a running copy, and start the new one
-param([string]$Action = "")
+param([string]$Action = "", [string]$Out = "")
 
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $framework = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
 $csc = Join-Path $framework "csc.exe"
+# -Out: built elsewhere (the promo's scripted copy, while your own WinNotch keeps running).
+$exe = if ($Out) { $Out } else { Join-Path $here "WinNotch.exe" }
 # WinRT (Bluetooth, media sessions): Windows' own metadata, plus the .NET facades that project it.
 $winmd = Join-Path $env:WINDIR "System32\WinMetadata"
 
@@ -16,12 +18,12 @@ if ($Action -eq "run") {
     Start-Sleep -Milliseconds 300
 }
 
-$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Media.cs", "NowPlaying.cs", "MusicView.cs", "Visualizer.cs", "Immersive.cs", "Processes.cs", "Lyrics.cs", "WordLyrics.cs", "Shelf.cs", "Timer.cs", "Privacy.cs", "Agents.cs", "AgentHook.cs","Screenshots.cs", "Mixer.cs", "Terminal.cs", "PhoneRelay.cs", "Startup.cs", "Modes.cs", "SettingsWindow.cs", "Record.cs" |
+$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Media.cs", "NowPlaying.cs", "MusicView.cs", "Visualizer.cs", "Immersive.cs", "Processes.cs", "Lyrics.cs", "WordLyrics.cs", "Shelf.cs", "Timer.cs", "Privacy.cs", "Agents.cs", "AgentHook.cs", "Usage.cs","Screenshots.cs", "Mixer.cs", "Terminal.cs", "PhoneRelay.cs", "Startup.cs", "Modes.cs", "SettingsWindow.cs", "Record.cs", "Script.cs" |
     ForEach-Object { Join-Path $here $_ }
 
 # x64: the ETW frame counter lays out native structs for 64-bit.
 & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 `
-    /out:"$here\WinNotch.exe" `
+    /out:"$exe" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll /r:System.Web.Extensions.dll /r:System.Security.dll `
     /r:"$here\lib\Microsoft.Web.WebView2.Core.dll" `
     /resource:"$here\lib\Microsoft.Web.WebView2.Core.dll",WebView2.Core.dll /resource:"$here\lib\WebView2Loader.dll",WebView2Loader.dll `
@@ -31,8 +33,8 @@ $sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActiviti
     /r:"$winmd\Windows.UI.winmd" /r:"$winmd\Windows.ApplicationModel.winmd" `
     $sources
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
-Write-Host "Built $here\WinNotch.exe"
+Write-Host "Built $exe"
 
 if ($Action -eq "run") {
-    Start-Process "$here\WinNotch.exe"
+    Start-Process $exe
 }

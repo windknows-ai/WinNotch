@@ -74,6 +74,46 @@ namespace WinNotch
             }
         }
 
+        string layoutDumped;
+
+        /// With --debug, after each frame: where the clickable parts are, in screen pixels, in
+        /// %TEMP%\winnotch-layout.txt (rewritten when they move), for scripts that drive the
+        /// pointer for videos. One per line: "card Media 1720 160", "hit immersive 2300 63",
+        /// "header DrawMedia 1900 20" (named for what drew it).
+        void DumpLayout()
+        {
+            string text = LayoutText();
+            if (text == layoutDumped) return;
+            layoutDumped = text;
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "winnotch-layout.txt"), text); } catch { }
+        }
+
+        /// The clickable parts, in screen pixels, a line each: "card Media 1720 160".
+        string LayoutText()
+        {
+            var b = new System.Text.StringBuilder();
+            foreach (var card in cardRects)
+                b.Append("card ").Append(card.Key).Append(' ').Append(origin.X + (int)(card.Value.X + card.Value.Width / 2))
+                    .Append(' ').Append(origin.Y + (int)(card.Value.Y + card.Value.Height / 2)).Append('\n');
+            foreach (string named in detailHitNames)
+            {
+                int at = named.LastIndexOf('@'), comma = named.LastIndexOf(',');
+                if (at < 0 || comma < at) continue;
+                b.Append("hit ").Append(named.Substring(0, at)).Append(' ')
+                    .Append(origin.X + int.Parse(named.Substring(at + 1, comma - at - 1))).Append(' ')
+                    .Append(origin.Y + int.Parse(named.Substring(comma + 1))).Append('\n');
+            }
+            foreach (var hit in headerHits)
+            {
+                string by = hit.Value.Method.Name;
+                int open = by.IndexOf('<'), close = by.IndexOf('>');
+                if (open >= 0 && close > open) by = by.Substring(open + 1, close - open - 1);
+                b.Append("header ").Append(by).Append(' ').Append(origin.X + (int)(hit.Key.X + hit.Key.Width / 2))
+                    .Append(' ').Append(origin.Y + (int)(hit.Key.Y + hit.Key.Height / 2)).Append('\n');
+            }
+            return b.ToString();
+        }
+
         // MARK: Demo material for videos
 
         /// Lyrics for the made-up demo song (written for WinNotch), so the music view can show
@@ -85,6 +125,12 @@ namespace WinNotch
                 "Streetlights falling into rain", "Every window a different song", "We take the long way past the bridge",
                 "And let the city hum along", "Turn it up, the night is ours", "Neon fading into stars",
                 "Hold the moment, don't let go", "Drive until the sky is gold",
+                "Radio static, half a tune", "Your hand out the window catching air", "Every signal turning green",
+                "Like the whole town knows we're there", "Past the diner, past the pier", "Headlights painting silver lines",
+                "Nothing waiting, nowhere near", "Only you and borrowed time",
+                "Turn it up, the night is ours", "Neon fading into stars", "Hold the moment, don't let go",
+                "Drive until the sky is gold", "Morning's coming, let it wait", "One more mile and one more song",
+                "Streetlights fading into day", "Keep on driving, keep it on",
             };
             // Timed word by word, as the AMLL database's are: the words over about 2.4 s, the
             // last one held; one line with a backing vocal.
@@ -129,9 +175,9 @@ namespace WinNotch
         ///   shelf: (with --hover) files are dragged over the notch and dropped on the shelf, twice;
         ///          the files are the ones in the folder given after it.
         ///   modes: the modes shortcut, pressed every few seconds, with a popup in the island.
-        ///   immersive: (with --music) the music view goes full screen, shows the lyrics in one
-        ///          look and then the other (back to the first), and goes back after the seconds
-        ///          given after it (default 12).
+        ///   immersive: (with --music) the music view goes full screen, goes through every
+        ///          look (back to the first), and goes back after the seconds given after it
+        ///          (default 12).
         void StartTour(string name)
         {
             if (name == "grow")
@@ -185,9 +231,25 @@ namespace WinNotch
                 double back;
                 if (!double.TryParse(Program.TourArg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out back)) back = 12;
                 At(3.2, OpenImmersive);
-                At(3.2 + back / 2, CycleImmersiveLook);
+                // Every look in turn, back to the first just before it goes.
+                int looks = Enum.GetValues(typeof(LyricLook)).Length;
+                for (int k = 1; k < looks; k++) At(3.2 + back * k / looks, CycleImmersiveLook);
+                // With --debug, each look is saved as a picture of the page, just before the next.
+                if (Program.Debug)
+                    for (int k = 0; k < looks; k++)
+                    {
+                        string path = Path.Combine(Path.GetTempPath(), "winnotch-look-" + k + ".png");
+                        At(3.2 + back * (k + 1) / looks - 0.8, () => SaveImmersivePage(path));
+                    }
                 At(3.2 + back - 0.6, CycleImmersiveLook);
                 At(3.2 + back, CloseImmersive);
+                // With --debug, opened once more with the page already loaded, as it usually is
+                // (the log says how each step of opening went).
+                if (Program.Debug)
+                {
+                    At(3.2 + back + 2.5, OpenImmersive);
+                    At(3.2 + back + 5, CloseImmersive);
+                }
             }
         }
 

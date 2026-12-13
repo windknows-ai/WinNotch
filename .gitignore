@@ -16,3 +16,6 @@ desktop.ini
 # Local QA recordings and notes from desktop test runs
 .qa-winnotch/
 HANDOFF.md
+
+# Promo video sources and renders (large)
+promo/

@@ -321,6 +321,7 @@ namespace WinNotch
             ly = Group(page, "Memory", left, ly, new[] { Item.Ram }, new[] { "Usage" });
             ly = Group(page, "GPU", left, ly, new[] { Item.Gpu, Item.GpuTemp, Item.GpuClock, Item.GpuPower, Item.GpuFan },
                 new[] { "Usage", "Temperature", "Clock speed", "Power", "Fan speed" });
+            ly = Group(page, "Weekly usage", left, ly, new[] { Item.CodexWeek, Item.ClaudeWeek, Item.GeminiWeek }, new[] { "Codex", "Claude Code", "Gemini (Antigravity)" });
             ry = Group(page, "Frame rate", right, ry, new[] { Item.Fps, Item.FpsLow }, new[] { "FPS", "1% low" });
             ry = Group(page, "Other", right, ry, new[] { Item.Media, Item.Network, Item.Disk, Item.Clock, Item.Date, Item.Battery },
                 new[] { "Now playing", "Network speed", "Disk activity", "Clock", "Date", "Battery" });

@@ -226,6 +226,8 @@ namespace WinNotch
 
         protected override void WndProc(ref Message m)
         {
+            // Playing a script: the real mouse is ignored (the script's pointer is used instead).
+            if (Program.Script != null && ((m.Msg >= 0x0200 && m.Msg <= 0x020E) || m.Msg == 0x02A3)) return;
             if (m.Msg == 0x0312) // WM_HOTKEY
             {
                 int id = m.WParam.ToInt32();

@@ -100,6 +100,15 @@ namespace WinNotch
         void OnFileDragEnter(object sender, DragEventArgs e)
         {
             if (DraggedFiles(e) == null) { e.Effect = DragDropEffects.None; return; }
+            if (draggingOut != null)
+            {
+                // Our own drag on its way out: not something new for the shelf. The image still
+                // shows while it's over the notch.
+                e.Effect = DragDropEffects.None;
+                var at = new Native.POINT { X = e.X, Y = e.Y };
+                DropHelper(h => h.DragEnter(Handle, (ComDataObject)e.Data, ref at, 0));
+                return;
+            }
             e.Effect = DragDropEffects.Copy;
             var point = new Native.POINT { X = e.X, Y = e.Y };
             DropHelper(h => h.DragEnter(Handle, (ComDataObject)e.Data, ref point, (int)e.Effect));
@@ -108,7 +117,7 @@ namespace WinNotch
 
         void OnFileDragOver(object sender, DragEventArgs e)
         {
-            e.Effect = DraggedFiles(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Effect = DraggedFiles(e) != null && draggingOut == null ? DragDropEffects.Copy : DragDropEffects.None;
             var point = new Native.POINT { X = e.X, Y = e.Y };
             DropHelper(h => h.DragOver(ref point, (int)e.Effect));
         }
@@ -118,8 +127,8 @@ namespace WinNotch
         void PollFileDrag()
         {
             if (!fileDragOver || demoDrag) return;
-            bool held = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
-            if (held && FileDragZone().Contains(Cursor.Position)) return;
+            bool held = Held(0x01) || Held(0x02);
+            if (held && FileDragZone().Contains(PointerNow)) return;
             Program.Log("shelf: drag " + (held ? "went away" : "ended"));
             SetFileDragOver(false);
         }
@@ -153,8 +162,9 @@ namespace WinNotch
             var files = DraggedFiles(e);
             var point = new Native.POINT { X = e.X, Y = e.Y };
             DropHelper(h => h.Drop((ComDataObject)e.Data, ref point, (int)DragDropEffects.Copy));
-            SetFileDragOver(false);
-            if (files == null) return;
+            if (files == null) { SetFileDragOver(false); return; }
+            // The files first, then the drag ends: the other way round, the empty shelf's
+            // "Drop files here" showed for a frame before they appeared.
             int added = 0;
             foreach (string path in files)
             {
@@ -164,6 +174,7 @@ namespace WinNotch
             }
             while (shelf.Count > ShelfMost) shelf.RemoveAt(0);
             SaveShelf();
+            SetFileDragOver(false);
             Program.Log("shelf: dropped " + added + ", now " + shelf.Count);
             if (!ShelfOpen) OpenShelf(false);
             StartAnimation();
@@ -254,9 +265,17 @@ namespace WinNotch
                 var rect = new RectangleF(x, top + 2 * s, tile - 6 * s, Math.Min(area.Height - 4 * s, 86 * s));
                 tileRects.Add(new KeyValuePair<int, RectangleF>(i, rect));
                 bool hot = i == shelfHover || i == shelfPress;
-                if (hot && !fileDragOver)
+                if (hot && !fileDragOver && draggingOut == null)
                     using (var fill = new SolidBrush(Gray(i == shelfPress ? 40 : 26, alpha)))
                     using (var round = RoundRect(rect, 12 * s)) cg.FillPath(fill, round);
+                // The one being dragged out stays behind faintly, with a dashed outline.
+                float tileAlpha = alpha;
+                if (path == draggingOut)
+                {
+                    tileAlpha = alpha * 0.3f;
+                    using (var pen = new Pen(Gray(70, alpha), 1.2f * s) { DashStyle = DashStyle.Dash })
+                    using (var round = RoundRect(RectangleF.Inflate(rect, -1 * s, -1 * s), 12 * s)) cg.DrawPath(pen, round);
+                }
 
                 // The shell's own image at twice the size, scaled down: crisper than its small one.
                 var image = FileIcon(path, (int)Math.Round(icon * 2));
@@ -267,7 +286,7 @@ namespace WinNotch
                     cg.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     using (var att = new ImageAttributes())
                     {
-                        att.SetColorMatrix(new ColorMatrix { Matrix33 = alpha });
+                        att.SetColorMatrix(new ColorMatrix { Matrix33 = tileAlpha });
                         cg.DrawImage(image, new Rectangle((int)Math.Round(rect.X + (rect.Width - icon) / 2), (int)Math.Round(iconY), (int)icon, (int)icon),
                             0, 0, image.Width, image.Height, GraphicsUnit.Pixel, att);
                     }
@@ -275,8 +294,8 @@ namespace WinNotch
                 }
                 int textW = (int)rect.Width - (int)Math.Round(8 * s), mid = (int)Math.Round(rect.X + rect.Width / 2);
                 int nameTop = (int)Math.Round(iconY + icon + 3 * s), nameBottom = nameTop + (int)Math.Round(15 * s);
-                PutText(Fit(ShelfName(path), fontSmall, textW), fontSmall, 215, alpha, mid, nameBottom, 0, true, nameTop);
-                PutText(Fit(ShelfKind(path), fontSmall, textW), fontSmall, 115, alpha, mid, nameBottom + (int)Math.Round(14 * s), 0, true, nameBottom);
+                PutText(Fit(ShelfName(path), fontSmall, textW), fontSmall, 215, tileAlpha, mid, nameBottom, 0, true, nameTop);
+                PutText(Fit(ShelfKind(path), fontSmall, textW), fontSmall, 115, tileAlpha, mid, nameBottom + (int)Math.Round(14 * s), 0, true, nameBottom);
                 int index = i;
                 AddHit(rect, pt => { shelfPress = index; shelfPressPoint = Point.Round(pt); }, "tile");
 
@@ -380,10 +399,12 @@ namespace WinNotch
             if (Math.Abs(point.X - shelfPressPoint.X) <= PressSlop && Math.Abs(point.Y - shelfPressPoint.Y) <= PressSlop) return;
             string path = shelf[shelfPress];
             shelfPress = -1;
-            Render();
             Program.Log("shelf: dragging out");
-            var data = new DataObject(DataFormats.FileDrop, new[] { path });
-            var effect = DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+            // Its tile fades while it's away; the file's image goes with the pointer.
+            draggingOut = path;
+            Render();
+            var effect = DragOut(path, DragImage(FileIcon(path, (int)Math.Round(96 * scale)), (int)Math.Round(72 * scale), 0));
+            draggingOut = null;
             Program.Log("shelf: dropped out (" + effect + ")");
             if (!Exists(path)) { shelf.Remove(path); SaveShelf(); } // moved away
             Render();
@@ -439,6 +460,174 @@ namespace WinNotch
             void Show([MarshalAs(UnmanagedType.Bool)] bool show);
         }
 
+        // MARK: Dragging out
+        // The file goes out as the shell's own data object (what Explorer hands over, so every
+        // target takes it as it would from Explorer), with an image under the pointer from the
+        // shell's drag-source helper. WinForms' DoDragDrop offers neither: the pointer just
+        // gained a small badge, and nothing showed what was being carried.
+
+        /// The path being dragged out of the notch (a shelf tile or the screenshot), or null.
+        string draggingOut;
+
+        DragDropEffects DragOut(string path, Bitmap image)
+        {
+            if (Program.Script != null) return ScriptDragOut(path, image);
+            const int all = (int)(DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+            ComDataObject data = null;
+            try
+            {
+                var iid = typeof(IShellItem).GUID;
+                IShellItem item;
+                Marshal.ThrowExceptionForHR(ShellItemFromPath(path, IntPtr.Zero, ref iid, out item));
+                var handler = new Guid("B8C0BD9F-ED24-455C-83E6-D5390C4FE8C4"); // BHID_DataObject
+                var dataIid = typeof(ComDataObject).GUID;
+                IntPtr pointer;
+                item.BindToHandler(IntPtr.Zero, ref handler, ref dataIid, out pointer);
+                Marshal.ReleaseComObject(item);
+                try { data = (ComDataObject)Marshal.GetObjectForIUnknown(pointer); }
+                finally { Marshal.Release(pointer); }
+            }
+            catch (Exception e)
+            {
+                Program.Log("drag out: no shell data object (" + e.Message + ")");
+                var plain = new DataObject(DataFormats.FileDrop, new[] { path });
+                return DoDragDrop(plain, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+            }
+
+            if (image != null)
+            {
+                IntPtr dib = ToDib(image);
+                try
+                {
+                    var helper = (IDragSourceHelper)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("4657278A-411B-11D2-839A-00C04FD918D0")));
+                    var drag = new SHDRAGIMAGE
+                    {
+                        size = new SIZE { cx = image.Width, cy = image.Height },
+                        // The pointer a little below the middle, as if holding it from beneath.
+                        offset = new Native.POINT { X = image.Width / 2, Y = image.Height * 2 / 3 },
+                        bitmap = dib,
+                        colorKey = -1, // CLR_NONE: the alpha says what shows
+                    };
+                    helper.InitializeFromBitmap(ref drag, data);
+                    dib = IntPtr.Zero; // the helper owns it now
+                    Marshal.ReleaseComObject(helper);
+                }
+                catch (Exception e) { Program.Log("drag out: no image (" + e.Message + ")"); }
+                finally { if (dib != IntPtr.Zero) Native.DeleteObject(dib); image.Dispose(); }
+            }
+
+            int effect;
+            int hr = SHDoDragDrop(Handle, data, IntPtr.Zero, all, out effect);
+            Marshal.ReleaseComObject(data);
+            if (hr < 0) { Program.Log("drag out: failed (0x" + hr.ToString("X8") + ")"); return DragDropEffects.None; }
+            return (DragDropEffects)effect;
+        }
+
+        /// An image fitted into a square of the given size, on a clear ground, its corners
+        /// rounded when a radius is given: what goes with the pointer.
+        static Bitmap DragImage(Image source, int box, float radius)
+        {
+            if (source == null || box < 4) return null;
+            float fit = Math.Min(box / (float)source.Width, box / (float)source.Height);
+            int w = Math.Max(1, (int)Math.Round(source.Width * fit)), h = Math.Max(1, (int)Math.Round(source.Height * fit));
+            var image = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(image))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                if (radius <= 0) g.DrawImage(source, 0, 0, w, h);
+                else
+                {
+                    // Scaled first, then painted through a rounded shape (smooth edges, unlike a clip).
+                    using (var scaled = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
+                    {
+                        using (var sg = Graphics.FromImage(scaled))
+                        {
+                            sg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            sg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            sg.DrawImage(source, 0, 0, w, h);
+                        }
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        using (var brush = new TextureBrush(scaled))
+                        using (var round = RoundedPath(new RectangleF(0, 0, w, h), radius)) g.FillPath(brush, round);
+                        using (var pen = new Pen(Color.FromArgb(90, 255, 255, 255), 1f))
+                        using (var round = RoundedPath(new RectangleF(0.5f, 0.5f, w - 1, h - 1), radius)) g.DrawPath(pen, round);
+                    }
+                }
+            }
+            return image;
+        }
+
+        static GraphicsPath RoundedPath(RectangleF r, float radius)
+        {
+            float d = Math.Min(2 * radius, Math.Min(r.Width, r.Height));
+            var path = new GraphicsPath();
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        /// A top-down 32-bit DIB with premultiplied alpha, as the drag-source helper wants it.
+        static IntPtr ToDib(Bitmap image)
+        {
+            int w = image.Width, h = image.Height;
+            var header = new BITMAPINFOHEADER { size = 40, width = w, height = -h, planes = 1, bitCount = 32 };
+            IntPtr bits;
+            IntPtr dib = CreateDIBSection(IntPtr.Zero, ref header, 0, out bits, IntPtr.Zero, 0);
+            if (dib == IntPtr.Zero || bits == IntPtr.Zero) return IntPtr.Zero;
+            var data = image.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+            var row = new byte[w * 4];
+            for (int y = 0; y < h; y++)
+            {
+                Marshal.Copy(new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride), row, 0, row.Length);
+                Marshal.Copy(row, 0, new IntPtr(bits.ToInt64() + (long)y * w * 4), row.Length);
+            }
+            image.UnlockBits(data);
+            return dib;
+        }
+
+        [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellItem
+        {
+            void BindToHandler(IntPtr bindContext, ref Guid handler, ref Guid iid, out IntPtr result);
+        }
+
+        [ComImport, Guid("DE5BF786-477A-11D2-839D-00C04FD918D0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IDragSourceHelper
+        {
+            void InitializeFromBitmap(ref SHDRAGIMAGE image, ComDataObject data);
+            void InitializeFromWindow(IntPtr hwnd, ref Native.POINT point, ComDataObject data);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct SHDRAGIMAGE
+        {
+            public SIZE size;
+            public Native.POINT offset;
+            public IntPtr bitmap;
+            public int colorKey;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct BITMAPINFOHEADER
+        {
+            public int size, width, height;
+            public short planes, bitCount;
+            public int compression, sizeImage, xPelsPerMeter, yPelsPerMeter, clrUsed, clrImportant;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHCreateItemFromParsingName")]
+        static extern int ShellItemFromPath(string path, IntPtr bindContext, ref Guid iid, out IShellItem item);
+
+        [DllImport("shell32.dll")]
+        static extern int SHDoDragDrop(IntPtr hwnd, ComDataObject data, IntPtr source, int effect, out int resultEffect);
+
+        [DllImport("gdi32.dll")]
+        static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFOHEADER header, uint usage, out IntPtr bits, IntPtr section, uint offset);
+
         // MARK: Icons
 
         readonly Dictionary<string, Bitmap> fileIcons = new Dictionary<string, Bitmap>();
@@ -449,7 +638,9 @@ namespace WinNotch
             string key = size + "|" + path;
             Bitmap icon;
             if (fileIcons.TryGetValue(key, out icon)) return icon;
-            icon = ShellImage(path, size);
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            // Playing a script: drawn, not this computer's (its apps' icons).
+            icon = Program.Script != null && ext != ".png" && ext != ".jpg" ? DrawnIcon(path, size) : ShellImage(path, size);
             if (fileIcons.Count > 100) fileIcons.Clear();
             fileIcons[key] = icon;
             return icon;

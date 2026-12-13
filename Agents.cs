@@ -32,6 +32,7 @@ namespace WinNotch
         public string Project;  // the folder it works in, by name
         public AgentState State;
         public DateTime Touched; // when its file last changed
+        public long Length = -1; // its file's size when last read
         public DateTime Since;   // when it entered this state
         public string Task;      // what it was asked, the latest prompt
         public string Step;      // what it's doing (the latest tool it used)
@@ -109,12 +110,39 @@ namespace WinNotch
                 watchers.Add(w);
             }
             catch (Exception e) { Program.Log("agents: can't watch " + dir + ": " + e.Message); }
+            Recall(dir);
+        }
+
+        /// The sessions that wrote recently, read once at the start: one in the middle of a long
+        /// command writes nothing until it ends, and would go unseen until then.
+        void Recall(string dir)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    // Codex keeps a file's time from when it was made, however long it goes on
+                    // writing: those of the last two days, and their last lines tell.
+                    var since = DateTime.UtcNow - (dir == CodexDir ? TimeSpan.FromDays(2) : Abandoned);
+                    foreach (var file in new DirectoryInfo(dir).EnumerateFiles("*.jsonl", SearchOption.AllDirectories))
+                        if (file.LastWriteTimeUtc > since) Queue(file.FullName);
+                }
+                catch (Exception e) { Program.Log("agents: can't look through " + dir + ": " + e.Message); }
+            });
         }
 
         void Queue(string path)
         {
-            // Subagents write their own transcripts: the session they belong to says it all.
-            if (path.IndexOf(@"\subagents\", StringComparison.OrdinalIgnoreCase) >= 0) return;
+            // Subagents write their own transcripts: the session they belong to says it all, but
+            // while they work, it's alive (<session>\subagents\agent-*.jsonl beside <session>.jsonl).
+            int sub = path.IndexOf(@"\subagents\", StringComparison.OrdinalIgnoreCase);
+            if (sub >= 0)
+            {
+                string parent = path.Substring(0, sub) + ".jsonl";
+                AgentSession session;
+                lock (gate) if (sessions.TryGetValue(parent, out session)) session.Touched = DateTime.UtcNow;
+                return;
+            }
             lock (gate) pending.Add(path);
         }
 
@@ -175,7 +203,22 @@ namespace WinNotch
                     session = new AgentSession { Path = path, App = codex ? "Codex" : "Claude", State = AgentState.Idle, Since = DateTime.UtcNow };
                     sessions[path] = session;
                 }
-                session.Touched = DateTime.UtcNow;
+                // When it really last wrote: a session read late (at the start) has been quiet since.
+                // Codex keeps its file's time from when it was made, so the size and the time in
+                // its last line say more.
+                var now = DateTime.UtcNow;
+                DateTime written;
+                long length = -1;
+                try { var info = new FileInfo(path); written = info.LastWriteTimeUtc; length = info.Length; }
+                catch { written = now; }
+                if (session.Length >= 0 && length != session.Length) written = now;
+                session.Length = length;
+                DateTime? stamped = LastStamp(lines);
+                if (stamped.HasValue && stamped.Value > written) written = stamped.Value;
+                if (written > now) written = now;
+                if (written > session.Touched) session.Touched = written;
+                // Seen for the first time, and long quiet: not at work, whatever its end says.
+                if (session.State == AgentState.Idle && now - session.Touched > Abandoned) return;
                 if (!string.IsNullOrEmpty(cwd)) session.Project = System.IO.Path.GetFileName(cwd.TrimEnd('\\', '/'));
                 if (session.Project == null) session.Project = "";
                 if (task != null) { session.Task = task; session.TurnStart = turnStart; }
@@ -257,7 +300,7 @@ namespace WinNotch
         }
 
         /// --tour agents: made-up sessions, for videos and testing the page.
-        public void AddDemo()
+        public void AddDemo(bool allWorking = false)
         {
             var now = DateTime.UtcNow;
             var demo = new[]
@@ -269,8 +312,33 @@ namespace WinNotch
                 new AgentSession { Path = "demo:3", App = "Claude", Project = "website", State = AgentState.Done, Since = now.AddMinutes(-2), TurnStart = now.AddMinutes(-7),
                     Task = "Fix the broken links on the docs page", Step = "Writing" },
             };
+            if (allWorking)
+            {
+                demo[1].State = AgentState.Working; demo[1].WaitAt = null; demo[1].WaitFor = null; demo[1].Step = "Writing the migration";
+                demo[2].State = AgentState.Working; demo[2].Since = now.AddSeconds(-40); demo[2].Step = "Editing docs/links.md";
+            }
             lock (gate)
                 foreach (var session in demo) { session.Touched = now; sessions[session.Path] = session; }
+        }
+
+        /// Playing a script: a made-up session moves on, as if its transcript said so.
+        public void DemoSet(string path, AgentState state, string waitFor)
+        {
+            AgentSession session;
+            AgentState before;
+            var now = DateTime.UtcNow;
+            lock (gate)
+            {
+                if (!sessions.TryGetValue(path, out session)) return;
+                before = session.State;
+                session.State = state;
+                session.Since = now;
+                session.Touched = now;
+                session.WaitAt = state == AgentState.Waiting ? now : (DateTime?)null;
+                session.WaitFor = state == AgentState.Waiting ? waitFor : null;
+                session = session.Copy();
+            }
+            if (Changed != null) Changed(session, before);
         }
 
         /// For the page: copies of those at work (the latest first), then those that finished
@@ -401,6 +469,9 @@ namespace WinNotch
                     if (text.StartsWith("[Request interrupted", StringComparison.Ordinal)) return AgentState.Idle;
                     // A local command (/model, /clear) and its output: no turn.
                     if (text.IndexOf("<command-name>", StringComparison.Ordinal) >= 0 || text.IndexOf("<local-command-", StringComparison.Ordinal) >= 0) return AgentState.Idle;
+                    // Reopening an old session writes a note about its background commands; no turn follows.
+                    if (text.StartsWith("<task-notification>", StringComparison.Ordinal)
+                        && text.IndexOf("previous session ended", StringComparison.Ordinal) >= 0) return AgentState.Idle;
                     return AgentState.Working;
                 }
             }
@@ -453,6 +524,23 @@ namespace WinNotch
             DateTime time;
             if (text != null && DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out time)) return time;
+            return null;
+        }
+
+        /// The time on the latest line that has one.
+        static DateTime? LastStamp(List<string> lines)
+        {
+            for (int i = lines.Count - 1; i >= 0 && i >= lines.Count - 20; i--)
+            {
+                string line = lines[i];
+                int key = line.IndexOf("\"timestamp\":\"", StringComparison.Ordinal);
+                if (key < 0) continue;
+                int start = key + 13, end = line.IndexOf('"', start);
+                if (end < 0) continue;
+                DateTime time;
+                if (DateTime.TryParse(line.Substring(start, end - start), System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out time)) return time;
+            }
             return null;
         }
 
@@ -597,8 +685,11 @@ namespace WinNotch
         void StartAgents(Action<Action> post)
         {
             agents.Changed += OnAgent;
-            agents.Start(post);
-            ThreadPool.QueueUserWorkItem(delegate { AgentHook.Repair(); }); // moved since: follow
+            if (post != null)
+            {
+                agents.Start(post);
+                ThreadPool.QueueUserWorkItem(delegate { AgentHook.Repair(); AgentHook.RepairStatusLine(); }); // moved since: follow
+            }
             // The ring turns while one works and the header is in sight.
             agentSpin = new System.Windows.Forms.Timer { Interval = 33 };
             agentSpin.Tick += delegate
@@ -655,6 +746,7 @@ namespace WinNotch
         /// Whether the app's own window is the one in front.
         static bool LookingAt(string app)
         {
+            if (Program.Script != null) return false;
             try
             {
                 uint pid;
@@ -709,26 +801,44 @@ namespace WinNotch
             if (busy.Count > 1) detail = (detail.Length > 0 ? detail + " " : "") + "+" + (busy.Count - 1);
             if (detail.Length > 0)
                 x = PutText(Fit(detail, fontLabel, (int)Math.Round(120 * s)), fontLabel, 140, alpha, x + (int)Math.Round(6 * s), bottom, -1, draw);
-            // A click opens the page with each of them (like the Media item opens the music).
-            if (draw) AddHeaderHit(new RectangleF(start, rowOffset, x - start, bottom), pt => { if (AgentsOpen) CloseAgents(); else OpenAgents(true); });
+            // A click opens the page with each of them, like the Media item opens the music: on
+            // release (OnRelease), so a long press can still pick the group up and move it.
             return x;
         }
 
         // MARK: The page
 
         const float AgentsW = 540f, AgentRowH = 44f;
-        const int AgentRowsMost = 6;
+        const int AgentRowsMost = 6;   // rows in view; the wheel scrolls through the rest
+        const int AgentRowsKept = 40;  // sessions listed at most
         bool agentsPinned, agentsVisited;
         float agentsHeight;
+        int agentsScroll; // the first row in view
 
         bool AgentsOpen { get { return detailPage == DetailPage.Agents && dTarget > 0.5; } }
 
-        float AgentsGoalHeight { get { return 6 + Math.Max(1, Math.Min(AgentRowsMost, agents.Recent(AgentRowsMost).Count)) * AgentRowH + 8; } }
+        float AgentsGoalHeight { get { return AgentsHeightFor(agents.Recent(AgentRowsMost).Count); } }
+
+        /// The wheel over the page: a row a notch, while there are more than fit.
+        void OnAgentsWheel(System.Windows.Forms.MouseEventArgs e)
+        {
+            if (!AgentsOpen || dp < 0.9 || e.Delta == 0) return;
+            int count = agents.Recent(AgentRowsKept).Count;
+            int notches = Math.Max(1, Math.Abs(e.Delta) / 120);
+            int to = Math.Max(0, Math.Min(count - AgentRowsMost, agentsScroll + (e.Delta > 0 ? -notches : notches)));
+            if (to == agentsScroll) return;
+            agentsScroll = to;
+            Render();
+        }
+        static float AgentsHeightFor(int rows) { return 6 + Math.Max(1, Math.Min(AgentRowsMost, rows)) * AgentRowH + 8; }
+        /// The page at its fullest: the canvas has room for it.
+        static float AgentsMostH { get { return AgentsHeightFor(AgentRowsMost); } }
 
         void OpenAgents(bool pinned)
         {
             if (AgentsOpen) { agentsPinned |= pinned; return; }
             agentsHeight = AgentsGoalHeight;
+            agentsScroll = 0;
             if (dTarget > 0.5 || dp > 0.05)
             {
                 pendingPage = DetailPage.Agents;
@@ -778,19 +888,29 @@ namespace WinNotch
             float inner = Math.Min(w - 2 * rt, AgentsW * s) - 32 * s;
             float left = x0 + (w - inner) / 2, right = left + inner;
             float top = NotchH * s + 4 * s;
-            var rows = agents.Recent(AgentRowsMost);
+            var rows = agents.Recent(AgentRowsKept);
             var now = DateTime.UtcNow;
             if (rows.Count == 0)
             {
                 PutText("Nothing at work", fontSmall, 115, alpha, (int)Math.Round((left + right) / 2), (int)Math.Round(top + AgentRowH * s - 8 * s), 0, true, (int)Math.Round(top));
                 return;
             }
-            for (int i = 0; i < rows.Count; i++)
+            // More than fit: the wheel scrolls, and a thin bar at the right edge says where.
+            agentsScroll = Math.Max(0, Math.Min(rows.Count - AgentRowsMost, agentsScroll));
+            if (rows.Count > AgentRowsMost)
+            {
+                float trackX = right + 9 * s, trackW = 3 * s, trackTop = top + 6 * s, trackH = AgentRowsMost * AgentRowH * s - 12 * s;
+                float thumbH = Math.Max(14 * s, trackH * AgentRowsMost / rows.Count);
+                float thumbY = trackTop + (trackH - thumbH) * agentsScroll / (rows.Count - AgentRowsMost);
+                using (var track = new SolidBrush(Gray(28, alpha))) using (var path = RoundRect(new RectangleF(trackX, trackTop, trackW, trackH), trackW / 2)) cg.FillPath(track, path);
+                using (var thumb = new SolidBrush(Gray(105, alpha))) using (var path = RoundRect(new RectangleF(trackX, thumbY, trackW, thumbH), trackW / 2)) cg.FillPath(thumb, path);
+            }
+            for (int i = agentsScroll; i < rows.Count && i < agentsScroll + AgentRowsMost; i++)
             {
                 var row = rows[i];
-                float y = top + i * AgentRowH * s;
+                float y = top + (i - agentsScroll) * AgentRowH * s;
                 if (y + AgentRowH * s > h) break; // still growing
-                if (i > 0)
+                if (i > agentsScroll)
                     using (var pen = new Pen(Gray(38, alpha), 1f))
                         cg.DrawLine(pen, left + 24 * s, y, right, y);
                 bool done = row.State == AgentState.Done;

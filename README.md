@@ -16,11 +16,11 @@ Rest the pointer on it for a moment and it drops open into live charts:
   Task Manager-style chart for each reading, over the last 1, 5 or 15 minutes (click a chart to
   switch). The CPU, memory and GPU cards list their three busiest processes (a click opens Task
   Manager); the GPU card shows video memory in use; the network chart draws download above and
-  upload below the line, each with its peak marked.
+  upload below the line, each with its peak marked; each chart has its scale at its left.
 - **Your choice of readings:** CPU usage, temperature, clock and power; memory; GPU usage
   (measured the way Task Manager does); NVIDIA GPU temperature, clock, power, fan and video
   memory; disk activity; frame rate and 1% low of the app in front; network speed; clock, date
-  and battery.
+  and battery; how much of the week's limit Codex, Claude Code and Gemini have used.
 - **Now Playing** for any app in Windows' media controls (Spotify, QQ Music, NetEase, a video
   in the browser): cover, scrolling title, previous / play-pause / next and level bars that move
   with the sound. Click the cover or title for the **music view**, a page of its own: a large
@@ -34,13 +34,23 @@ Rest the pointer on it for a moment and it drops open into live charts:
   and title in.
 - **Full screen music:** the small button at the visualizer's top-right corner grows the music
   view out of the notch to cover the screen. Behind it, the cover itself, blurred, slowly
-  warps and turns like paint stirred in water, breathing with the bass. The lyrics come in two
-  looks (the button at the top-right, or L): **Column** (the cover, controls and visualizer on
-  the left; the lyrics on springs beside it, each line following the one before a moment
-  later, the sung part of the line lighting up word by word, lines farther away smaller and
-  softer, dots counting down the gaps between lines; click a line to play from there, scroll
-  to look ahead) and **Flow** (one line at a time, large, each word popping in and glowing as
-  it's sung, then settling at its own small angle; the next line waits below). The visualizer
+  warps and turns like paint stirred in water, breathing with the bass. It comes in six looks
+  (pick one from the button at the top-right; L goes to the next): **Column** (the cover,
+  controls and visualizer on the left; the lyrics on springs beside it, each line following
+  the one before a moment later, the sung part of the line lighting up word by word, lines
+  farther away smaller and softer, dots counting down the gaps between lines; click a line to
+  play from there, scroll to look ahead), **Flow** (one line at a time, large, each word
+  popping in and glowing as it's sung, then settling at its own small angle; the next line
+  waits below), **Vinyl** (the column beside a record turning under a tone arm, the cover as
+  its label; the arm lifts off when paused), **Karaoke** (two lines taking turns, left and
+  right, the one being sung filling with the cover's color word by word), **Cinema** (the
+  cover becomes a widescreen film frame: the camera slowly drifting over it, soft focus at
+  the edges, a film grade, halation and grain; the lyrics as subtitles, a title card when the
+  song starts, the timeline on the frame's edge and the controls in the bar below) and
+  **Poster** (the line set huge and flush left on a two-tone background in the cover's
+  color, words rising in as they're sung, the line's number outlined behind). Without
+  lyrics, Flow and Karaoke show as Column; Cinema keeps its title card on screen, and Poster
+  sets the title in place of a line. The visualizer
   there takes its colors from the cover, and its oscilloscope line holds still on the
   waveform's shape instead of jittering. Space plays or
   pauses, the arrow keys skip 5 seconds, V changes the visualizer; the controls and pointer
@@ -87,17 +97,28 @@ Rest the pointer on it for a moment and it drops open into live charts:
   music view): the output device with its volume (and a Bluetooth headset's battery), then
   every app with sound, each with its icon (click to mute), a slider, and a meter of what it's
   playing.
-- **Claude Code and Codex** (only if either is installed): while one works on something, a
+- **Claude Code and Codex** (only if either is installed; off until you tick it in the menu's
+  *Show* list or in Settings → Activities): while one works on something, a
   turning ring, its name and the project sit at the left of the header (and a dash on the
   bump); when it's done (or Codex asks for approval), the notch says so, unless that app's
   window is in front. Read from their own session logs on this computer. Click the group for a
   page with every session at work (and those that just finished): the project, what it's doing
-  ("Editing Notch.cs"), what it was asked, and for how long. Claude Code's permission prompts
+  ("Editing Notch.cs"), what it was asked, and for how long; past six, scroll it. The pin
+  holds the page open. Claude Code's permission prompts
   (and its questions and plans to approve) don't show in its logs: turn on *Also when Claude
   Code asks for permission* in Settings → Activities (the notch also offers it, once, the first
   time it sees Claude Code at work), and WinNotch adds a few hooks to Claude Code's
   `settings.json` that tell the notch; turning it off takes out only those. If you move
   WinNotch.exe, the hooks follow it the next time it starts.
+- **Weekly usage rings** (Show → Weekly usage, each off until you tick it): how much of the
+  week's limit **Codex**, **Claude Code** and **Gemini** (in Antigravity) have used, a ring and
+  a percentage each in the header. Codex's is read from its own session logs. Claude Code keeps
+  its limits nowhere on disk, so while its ring is on WinNotch asks it "hi" in the background
+  every 4 minutes (the cheapest model, one word back, no tools, nothing saved as a session) and
+  reads the limits that come back with the reply; if Claude Code has no status line of its own,
+  WinNotch also becomes it, which updates the ring between asks. Gemini's comes from
+  Antigravity's local service while Antigravity runs; the last figure stays until the week
+  resets. Once a week resets, the ring shows a dash until the next figure.
 - **Five modes:** opens when pointed at (default); Auto; always open; always open with charts;
   always open with music.
   In the always-open modes clicks pass through the notch to what's behind it (hold Ctrl to use
@@ -188,7 +209,8 @@ rights needed).
 | Right-click → Timer… | Open the timer: pick a countdown, Pomodoro or the stopwatch (or turn the dial for a countdown of your own), then start it. It stays until you point at it, then tucks away when you move off; while it runs, click its ring in the notch to open or close it |
 | Right-click → Volume mixer… | Each app's volume: drag a slider or turn the wheel over a row, click an icon to mute it. Also opened by clicking the volume popup or the speaker in the music view |
 | Point at a screenshot's popup | It stays while you point at it; drag it out to drop the file, click it to open it, Keep puts it on the shelf |
-| Click the pin at the notch's right edge | Hold the notch open as it is now (open, with charts, or with music: the matching always-open mode); click again to go back to your default. It takes clicks even while the rest passes them through |
+| Click the pin at the notch's right edge | Hold the notch open as it is now (open, with charts, or with music: the matching always-open mode); click again to go back to your default. It takes clicks even while the rest passes them through. On the Claude Code and Codex page, the mixer or the timer, it holds that page open instead, until you click it again |
+| Scroll over the Claude Code and Codex page | With more than six sessions, see the rest |
 | Ctrl+Alt+N | Next mode: your default → Always open → with charts → with music → your default |
 | Ctrl+Alt+M | Show only the music view (or grow the Now Playing card, with the charts open); press again to close it |
 | Ctrl+Alt+T | Open the quick terminal; press again or Esc to hide it. Up/Down for history, Ctrl+L clears, Ctrl+C stops what's running |
@@ -310,7 +332,7 @@ Then:
 ## Privacy
 
 WinNotch collects nothing. Everything it reads stays on your PC, and it writes only
-`%APPDATA%\WinNotch\settings.ini` (your choices, and the paths of the files on the shelf). The one exception is lyrics, on unless you
+`%APPDATA%\WinNotch\settings.ini` (your choices, and the paths of the files on the shelf) and, with a weekly usage ring on, its figures in `%LOCALAPPDATA%\WinNotch`. One exception is lyrics, on unless you
 turn them off: while they're on, the AMLL TTML Database's list of songs is downloaded from GitHub
 (at most daily) and searched on your PC, and a song found there has its lyrics file downloaded
 from GitHub; for songs not found there, the title, artist, album and length are sent to
@@ -321,6 +343,14 @@ Codex's state from the ends of their session logs in your user folder. Neither i
 anywhere. With the Claude Code hooks on, Claude Code runs `WinNotch.exe --agent-hook`, which
 passes the event (the tool's name and a few words about it) to the running notch as a window
 message and exits; nothing is written to disk.
+
+The other is the weekly usage rings, each off unless you tick it: Codex's limits are read from its session logs. With Claude Code's ring
+on, WinNotch runs Claude Code itself every 4 minutes to send "hi" (Claude Code signs in and
+sends it to Anthropic as it would any message, counted against your plan like one, using the
+smallest model); WinNotch never reads or keeps your sign-in. As Claude Code's status line,
+WinNotch is handed the same figures. Gemini's are asked of Antigravity's own service on this
+computer (127.0.0.1), with the key Antigravity leaves on disk for it while it runs, which isn't kept. Only
+the percentages and reset times are saved, in `%LOCALAPPDATA%\WinNotch`.
 
 Notifications to your phone are off until you pick a service in Settings → Phone. Then each
 new Windows notification (by default only while you're away) sends its app's name, title and,
@@ -344,7 +374,8 @@ Windows account (DPAPI).
 | `Screenshots.cs` | New screenshots in the Screenshots folder: the thumbnail popup, dragging out, keeping |
 | `Mixer.cs` | The volume mixer page: Core Audio sessions per app, sliders, mute, meters |
 | `Agents.cs` | Claude Code and Codex at work, from the ends of their session logs: the header group, the popups, the page of sessions |
-| `AgentHook.cs` | Claude Code's hooks for its permission prompts: adding them to its settings, and `--agent-hook`, which passes each to the notch |
+| `AgentHook.cs` | Claude Code's hooks for its permission prompts: adding them to its settings, and `--agent-hook`, which passes each to the notch; Claude Code's status line |
+| `Usage.cs` | The weekly usage rings: Codex's limits from its logs, asking Claude Code in the background, Antigravity's local service |
 | `Media.cs` | Windows' media sessions: tracks, covers, timeline, play/pause/skip/seek |
 | `NowPlaying.cs` | The Media item, its controls and the song-change popup |
 | `MusicView.cs` | The music view and the Now Playing card: layout, growing over the charts, controls, seeking and volume |
@@ -352,7 +383,7 @@ Windows account (DPAPI).
 | `WordLyrics.cs` | Word-timed lyrics: the AMLL TTML Database's index, matching a song to it, TTML parsing |
 | `Visualizer.cs` | The visualizer: WASAPI loopback capture, FFT, and its styles |
 | `Immersive.cs` | Full screen music: the window and the WebView2 page in it, serving the page, sending it the track, lyrics and playback, and acting on its buttons |
-| `immersive/` | The full screen page itself (built into the exe): `index.html` (layout and styles) and `app.js` (the background shader, the two lyric looks and their springs, controls, visualizer) |
+| `immersive/` | The full screen page itself (built into the exe): `index.html` (layout and styles) and `app.js` (the background shader, the six looks and their springs, controls, visualizer) |
 | `lib/` | Microsoft's WebView2 SDK files (built into the exe and unpacked on first use), with their license |
 | `Shelf.cs` | The file shelf: dropping in, tiles with shell icons, dragging out, opening |
 | `Timer.cs` | The timer, Pomodoro and stopwatch: the page and its dial, the ring in the header, the chime |
@@ -363,6 +394,7 @@ Windows account (DPAPI).
 | `Startup.cs` | Launch at login and the global shortcuts |
 | `SettingsWindow.cs` | The settings window |
 | `Record.cs` | `--record`: saving each frame for videos, and the demo lyrics, dial turn and tours used in them |
+| `Script.cs` | `--script`: plays a timeline with a made-up pointer, keys and readings, and saves what the notch draws, for the promo video |
 | `build.ps1` | Builds `WinNotch.exe` with the system C# compiler |
 | `docs/` | Images for this README (made with `--snapshot`) |
 
@@ -383,7 +415,8 @@ Windows account (DPAPI).
 | `--record folder [seconds]` | Save every frame the notch draws (just the notch, transparent background) as PNGs named by the millisecond, for making videos; exit after the seconds (default 12). With `--media-demo` the demo song has lyrics |
 | `--demo` | Flip between bump and notch a few times |
 | `--hover` | Act as if the pointer came to rest on the notch 1.5 s after launch: it opens, then the charts do (for videos) |
-| `--tour grow\|shelf\|modes\|immersive\|interact\|agents [arg]` | Play a short scripted demo for videos: `agents` adds made-up Claude Code and Codex sessions (working, waiting, done) and opens their page; `grow` grows the music card into the music view and steps through the visualizer styles; `shelf` drops the files of the folder given onto the shelf in two batches; `modes` cycles through the modes; `immersive` takes the music view full screen, shows one lyric look and then the other, and goes back after the seconds given (default 12); `interact` tests the interactive popups with a made-up pointer (the image given as a screenshot: pointed at, kept on the shelf; then the volume popup clicked open into the mixer) and logs what happened |
+| `--tour grow\|shelf\|modes\|immersive\|interact\|agents [arg]` | Play a short scripted demo for videos: `agents` adds made-up Claude Code and Codex sessions (working, waiting, done) and opens their page; `grow` grows the music card into the music view and steps through the visualizer styles; `shelf` drops the files of the folder given onto the shelf in two batches; `modes` cycles through the modes; `immersive` takes the music view full screen, goes through every look, and goes back after the seconds given (default 12; with `--debug`, a picture of the page in each look is saved to `%TEMP%\winnotch-look-N.png`); `interact` tests the interactive popups with a made-up pointer (the image given as a screenshot: pointed at, kept on the shelf; then the volume popup clicked open into the mixer) and logs what happened |
+| `--script file folder` | Play a script for videos (a made-up pointer, keys and readings; nothing of this computer shows or changes) and save every frame to the folder; see `Script.cs` |
 | `--debug` | Write `WinNotch.log` next to the exe |
 
 ## How it works

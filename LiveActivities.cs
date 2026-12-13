@@ -23,12 +23,14 @@ namespace WinNotch
         Privacy = 256, Screenshot = 512, Agents = 1024,
         All = Volume | Brightness | Charging | Bluetooth | CapsLock | Microphone | Media | Privacy | Screenshot | Agents,
         /// Added after the first settings were saved: on for everyone until switched off.
-        Newer = Privacy | Screenshot | Agents,
+        Newer = Privacy | Screenshot,
+        /// Off until chosen (in the Show menu or the settings): Claude Code and Codex at work.
+        Default = All & ~Agents,
     }
 
     sealed partial class NotchWindow
     {
-        LiveKind live = LiveKind.All;
+        LiveKind live = LiveKind.Default;
         bool gpuBackground;
 
         AudioWatcher audio;
@@ -97,10 +99,16 @@ namespace WinNotch
             {
                 try { if (IsHandleCreated && !IsDisposed) BeginInvoke(action); } catch { }
             };
-            audio = new AudioWatcher(post);
+            audio = new AudioWatcher(post) { Fake = Program.Script != null };
             audio.OutputChanged += OnVolume;
             audio.InputMuteChanged += OnMicMute;
             audio.Start();
+            if (Program.Script != null)
+            {
+                // A script's own: nothing of this computer's (the agents' timer is still wanted).
+                StartAgents(null);
+                return;
+            }
             brightnessWatcher.Changed += OnBrightness;
             brightnessWatcher.Start(post);
             bluetooth.Changed += OnBluetooth;

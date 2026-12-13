@@ -136,7 +136,7 @@ namespace WinNotch
                 float sourceW = Math.Min(thumb.Width, thumb.Height * tw / th);
                 using (var att = new System.Drawing.Imaging.ImageAttributes())
                 {
-                    att.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = a });
+                    att.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = path == draggingOut ? a * 0.3f : a });
                     cg.DrawImage(thumb, Rectangle.Round(rect), (thumb.Width - sourceW) / 2, 0, sourceW, thumb.Height, GraphicsUnit.Pixel, att);
                 }
                 cg.ResetClip();
@@ -170,6 +170,10 @@ namespace WinNotch
             while (shelf.Count > ShelfMost) shelf.RemoveAt(0);
             SaveShelf();
             Program.Log("screenshots: kept on the shelf");
+            // The pointer is still on the popup: without this, the notch would open under it at
+            // once, and "On the shelf" wait behind it.
+            hovering = false;
+            hoverBlocked = true;
             DismissActivity("screenshot");
             ShowMessage("screenshot-kept", "On the shelf", null, 1.4);
         }
@@ -183,10 +187,18 @@ namespace WinNotch
             string path = shotPath;
             if (path == null || !File.Exists(path)) return;
             Program.Log("screenshots: dragging out");
-            var data = new DataObject(DataFormats.FileDrop, new[] { path });
-            var effect = DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+            // The thumbnail fades in the popup while the picture goes with the pointer.
+            draggingOut = path;
+            Render();
+            Bitmap image;
+            using (var big = Thumbnail(path, (int)Math.Round(120 * scale)))
+                image = DragImage(big, (int)Math.Round(180 * scale), 8 * scale);
+            var effect = DragOut(path, image);
+            draggingOut = null;
             Program.Log("screenshots: dropped (" + effect + ")");
-            if (effect != DragDropEffects.None) DismissActivity("screenshot");
+            // A move on the same drive is done by the target and reported as none: the file is gone.
+            if (effect != DragDropEffects.None || !File.Exists(path)) DismissActivity("screenshot");
+            Render();
         }
 
         /// From OnRelease: a press that didn't move opens it.

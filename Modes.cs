@@ -56,12 +56,17 @@ namespace WinNotch
         /// stays clickable in the always-open modes.
         Rectangle pinRect;
 
+        /// The page open now (agents, mixer or timer) held open by the pin, pointer or not.
+        bool pageHeld;
+        bool HoldablePage { get { return detailPage == DetailPage.Agents || detailPage == DetailPage.Mixer || detailPage == DetailPage.Timer; } }
+        bool PageHeld { get { return pageHeld && HoldablePage && dTarget > 0.5; } }
+
         /// A small pin at the right edge of the header: outlined while the notch opens and closes
         /// on its own, filled while it's held open.
         void DrawPin(float edge, int bottom, float alpha)
         {
             float s = scale;
-            bool held = AlwaysOpen;
+            bool held = AlwaysOpen || PageHeld;
             // In the slot past the content, nearer the notch's edge than the last item.
             int cx = (int)Math.Round(edge - (NotchTop + 12) * s);
             PutColored(held ? "\uE840" : "\uE718", pinFont, held ? Color.FromArgb(235, 235, 235) : Color.FromArgb(120, 120, 120), alpha, cx, bottom, 0);
@@ -74,6 +79,22 @@ namespace WinNotch
         /// mode the shortcut would pick; pressed again, back to your default.
         void TogglePin()
         {
+            // On the agents, mixer or timer page: that page stays open until pressed again.
+            if (dTarget > 0.5 && HoldablePage)
+            {
+                pageHeld = !pageHeld;
+                if (pageHeld)
+                {
+                    if (detailPage == DetailPage.Agents) agentsPinned = true;
+                    else if (detailPage == DetailPage.Mixer) mixerPinned = true;
+                    else timerPinned = true;
+                }
+                Program.Log("pin: " + detailPage + (pageHeld ? " held" : " let go"));
+                hovering = true;
+                Evaluate();
+                Render();
+                return;
+            }
             NotchMode next;
             if (AlwaysOpen) next = defaultMode;
             else if (MusicFull) next = NotchMode.AlwaysMusic;
@@ -135,10 +156,10 @@ namespace WinNotch
         /// covers shows through; Ctrl (or leaving) brings it back.
         void UpdatePinnedHover(bool inside, double now)
         {
-            bool ctrl = (Native.GetAsyncKeyState(0x11) & 0x8000) != 0; // VK_CONTROL
+            bool ctrl = Held(0x11); // VK_CONTROL
             bool busy = pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging || shelfPress >= 0
                 || menu.Visible || fileDragOver;
-            Point pointer = Cursor.Position;
+            Point pointer = PointerNow;
             bool onIsland = HintOnScreen
                 && RectangleF.Inflate(island, 6 * scale, 6 * scale).Contains(pointer.X - origin.X, pointer.Y - origin.Y);
 
@@ -269,14 +290,14 @@ namespace WinNotch
         /// held. (The pointer is still watched, so hovering works either way.)
         void UpdateClickThrough()
         {
-            bool ctrl = (Native.GetAsyncKeyState(0x11) & 0x8000) != 0; // VK_CONTROL
+            bool ctrl = Held(0x11); // VK_CONTROL
             // The pin, the shelf's tray and the hint's island (its slider) always take clicks, so they work
             // without Ctrl; and files dragged in from another app can be dropped on the shelf.
-            Point pointer = Cursor.Position;
+            Point pointer = PointerNow;
             var local = new Point(pointer.X - origin.X, pointer.Y - origin.Y);
             bool overButton = (!pinRect.IsEmpty && pinRect.Contains(local)) || (!shelfButton.IsEmpty && shelfButton.Contains(local))
                 || (HintOnScreen && island.Contains(local));
-            bool buttonHeld = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0; // VK_LBUTTON
+            bool buttonHeld = Held(0x01); // VK_LBUTTON
             bool fileComing = buttonHeld && (notchRect.Contains(pointer) || (dTarget > 0.5 && DetailRect().Contains(pointer)));
             bool through = AlwaysOpen && !ctrl && !overButton && !fileComing && !fileDragOver && !dragging && !seeking && !volumeDragging && !barDragging
                 && !cardPressing && !cardDragging && shelfPress < 0;

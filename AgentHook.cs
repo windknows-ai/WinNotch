@@ -178,6 +178,71 @@ namespace WinNotch
             catch { }
         }
 
+        // MARK: The status line (for the Claude weekly usage ring, see Usage.cs)
+
+        public enum StatusLine { None, Ours, Petoken, Other, Unreadable }
+
+        /// Whose status line Claude Code runs.
+        public static StatusLine StatusLineOwner()
+        {
+            try
+            {
+                var settings = Load();
+                if (settings == null) return StatusLine.Unreadable;
+                object value;
+                if (!settings.TryGetValue("statusLine", out value) || value == null) return StatusLine.None;
+                string command = Str(value as Dictionary<string, object>, "command") ?? "";
+                if (command.IndexOf(AgentUsage.StatusArg, StringComparison.Ordinal) >= 0) return StatusLine.Ours;
+                if (command.IndexOf("claude-statusline.ps1", StringComparison.OrdinalIgnoreCase) >= 0) return StatusLine.Petoken;
+                return StatusLine.Other;
+            }
+            catch { return StatusLine.Unreadable; }
+        }
+
+        static string StatusCommand
+        {
+            // Forward slashes: the same path works whether Claude Code runs it in Git Bash or cmd.
+            get { return "\"" + Process.GetCurrentProcess().MainModule.FileName.Replace('\\', '/') + "\" " + AgentUsage.StatusArg; }
+        }
+
+        /// Makes WinNotch Claude Code's status line, unless it already has another one. Null when
+        /// done (or nothing to do), else why not.
+        public static string InstallStatusLine()
+        {
+            var owner = StatusLineOwner();
+            if (owner == StatusLine.Unreadable) return "Claude Code's settings.json couldn't be read";
+            if (owner == StatusLine.Petoken || owner == StatusLine.Other) return null; // never replaced
+            string command = StatusCommand;
+            string error = Change(settings =>
+            {
+                settings["statusLine"] = new Dictionary<string, object> { { "type", "command" }, { "command", command }, { "padding", 0 } };
+            });
+            Program.Log("status line: " + (error ?? "installed"));
+            return error;
+        }
+
+        /// Takes WinNotch's status line out (only if it's still WinNotch's).
+        public static string RemoveStatusLine()
+        {
+            if (StatusLineOwner() != StatusLine.Ours) return null;
+            string error = Change(settings => settings.Remove("statusLine"));
+            Program.Log("status line: " + (error ?? "removed"));
+            return error;
+        }
+
+        /// At launch: WinNotch's status line, if it points at an older copy, follows this one.
+        public static void RepairStatusLine()
+        {
+            try
+            {
+                if (StatusLineOwner() != StatusLine.Ours) return;
+                var settings = Load();
+                string command = Str(settings["statusLine"] as Dictionary<string, object>, "command");
+                if (!string.Equals(command, StatusCommand, StringComparison.OrdinalIgnoreCase)) InstallStatusLine();
+            }
+            catch { }
+        }
+
         static Dictionary<string, object> Load()
         {
             if (!File.Exists(SettingsPath)) return new Dictionary<string, object>();

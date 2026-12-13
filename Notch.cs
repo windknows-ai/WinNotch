@@ -42,9 +42,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyProduct("WinNotch")]
 [assembly: System.Reflection.AssemblyDescription("A notch for Windows")]
 [assembly: System.Reflection.AssemblyCopyright("MIT License")]
-[assembly: System.Reflection.AssemblyVersion("1.0.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.3.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.3")]
+[assembly: System.Reflection.AssemblyVersion("1.0.4.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.4.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.4")]
 
 namespace WinNotch
 {
@@ -67,6 +67,14 @@ namespace WinNotch
         /// background) and exit. For documentation images.
         public static string SnapshotPath;
         public static string RecordDir;
+        public static string Script, ScriptOut; // --script FILE OUT (Script.cs)
+
+        static readonly DateTime launched = DateTime.Now;
+        /// The time on the clock: playing a script, a made-up morning that starts at launch.
+        public static DateTime Now
+        {
+            get { return Script == null ? DateTime.Now : new DateTime(2026, 12, 5, 10, 14, 40) + (DateTime.Now - launched); }
+        }
         public static double RecordSeconds = 12;
         public static bool TimerTurn;
         /// --media-demo: made-up players instead of the real ones (for screenshots).
@@ -81,6 +89,8 @@ namespace WinNotch
         {
             // Run by Claude Code's hooks: pass the news on to the running notch and exit.
             if (args.Length > 0 && args[0] == AgentHook.Arg) return AgentHook.Run();
+            // Claude Code's status line (when the Claude weekly usage ring is on): keep its usage.
+            if (args.Length > 0 && args[0] == AgentUsage.StatusArg) return AgentUsage.RunStatusLine();
             // --claude-hook on|off: add or take out those hooks and exit (as the setting does).
             int hookArg = Array.IndexOf(args, "--claude-hook");
             if (hookArg >= 0)
@@ -131,18 +141,24 @@ namespace WinNotch
                 if (record + 2 < args.Length && double.TryParse(args[record + 2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out seconds))
                     RecordSeconds = seconds;
             }
+            int script = Array.IndexOf(args, "--script");
+            if (script >= 0 && script + 2 < args.Length)
+            {
+                Script = Path.GetFullPath(args[script + 1]);
+                ScriptOut = Path.GetFullPath(args[script + 2]);
+            }
             if (Array.IndexOf(args, "--notch") >= 0) StartMode = NotchMode.AlwaysNotch;
             if (Array.IndexOf(args, "--bump") >= 0) StartMode = NotchMode.AlwaysBump;
             if (Array.IndexOf(args, "--auto") >= 0) StartMode = NotchMode.Auto;
             if (Array.IndexOf(args, "--charts") >= 0) StartMode = NotchMode.AlwaysDetail;
 
             bool created;
-            using (var mutex = new Mutex(true, "WinNotch.SingleInstance", out created))
+            using (var mutex = new Mutex(true, Script != null ? "WinNotch.Script" : "WinNotch.SingleInstance", out created))
             {
                 if (!created) return 0;
                 // Per-monitor DPI aware (v2), so every coordinate below is in physical pixels.
                 try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
-                Autostart.Repair();
+                if (Script == null) Autostart.Repair();
                 Application.EnableVisualStyles();
                 Application.Run(new NotchWindow());
             }
@@ -176,17 +192,21 @@ namespace WinNotch
         Fps = 1 << 14, FpsLow = 1 << 15,
         Media = 1 << 16,
         Disk = 1 << 17,
+        CodexWeek = 1 << 18, ClaudeWeek = 1 << 19, GeminiWeek = 1 << 20,  // the share of the week's limit used
     }
 
     /// Items drawn together under one label, in reading order left to right. The clock sits
     /// between them, at the split that balances the two sides.
-    enum Group { Cpu, Ram, Gpu, Fps, Network, Date, Battery, Media, Disk, Timer, Agent, Privacy }
+    enum Group { Cpu, Ram, Gpu, Fps, Network, Date, Battery, Media, Disk, Timer, Agent, Privacy, Codex, Claude, Gemini }
 
     /// key=value lines in %APPDATA%\WinNotch\settings.ini. Only what the user picked is stored.
     static class Settings
     {
-        static readonly string FilePath = Path.Combine(
+        static readonly string UserPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WinNotch", "settings.ini");
+
+        /// A script's run keeps its own (in its output folder): yours are never read or changed.
+        static string FilePath { get { return Program.ScriptOut != null ? Path.Combine(Program.ScriptOut, "settings.ini") : UserPath; } }
         static System.Collections.Generic.Dictionary<string, string> values;
 
         static void Load()
@@ -348,7 +368,7 @@ namespace WinNotch
             LoadLyrics();
             LoadShelf();
             LoadTimer();
-            PhoneRelay.Start();
+            if (Program.Script == null) PhoneRelay.Start();
             TwoRows = Settings.Get("twoRows") == bool.TrueString;
             foreach (string name in (Settings.Get("lowerRow") ?? "").Split(','))
             {
@@ -381,19 +401,29 @@ namespace WinNotch
             };
             MouseDown += delegate(object s, MouseEventArgs e) { OnPress(e); };
             MouseMove += delegate(object s, MouseEventArgs e) { OnPointerMove(e); };
-            MouseWheel += delegate(object s, MouseEventArgs e) { OnTimerWheel(e); OnMixerWheel(e); OnVolumeWheel(e); };
+            MouseWheel += delegate(object s, MouseEventArgs e) { OnTimerWheel(e); OnMixerWheel(e); OnAgentsWheel(e); OnVolumeWheel(e); };
 
             SystemEvents.DisplaySettingsChanged += delegate { MoveToDisplay(displayName, false); };
             menu.Opening += delegate { RefreshDisplayMenu(); };
         }
 
         /// Once a second: readings, history, the charger, and a redraw while open.
+        const Item UsageItems = Item.CodexWeek | Item.ClaudeWeek | Item.GeminiWeek;
+
         void MetricsTick()
         {
             SampleMetrics();
+            if ((shown & UsageItems) != 0) AgentUsage.Refresh(30); // files on disk: twice a minute is plenty
+            if ((shown & Item.ClaudeWeek) != 0) AgentUsage.Ask(false); // every few minutes
             // Worked out every second, open or not, so the 5- and 15-minute charts record what
             // really happened (reading it only while open left the last rate repeating).
             if (frames.Running) frames.Read(AppProcesses(), out fps, out fpsLow);
+            if (Program.Script != null && frames.Running)
+            {
+                // Playing a script: a game holding a steady 60.
+                fps = 59 + (Environment.TickCount / 1000 % 3 == 0 ? 0 : 1);
+                fpsLow = 52 + Environment.TickCount / 1000 % 4;
+            }
             RecordHistory();
             CheckCharger();
             // Settled: nothing animating, or only an alert's pulse with the shape at rest.
@@ -489,7 +519,7 @@ namespace WinNotch
             frameThread.Start();
 
             InstallHooks();
-            RegisterShortcuts();
+            if (Program.Script == null) RegisterShortcuts(); // the script presses its own keys
             StartLive();
             StartMedia();
             CreateTray();
@@ -497,6 +527,7 @@ namespace WinNotch
             metricsTimer.Start();
             if (Program.Demo) StartDemo();
             if (Program.Tour != null) StartTour(Program.Tour);
+            if (Program.Script != null) StartScript();
             if (Program.OpenSettingsPage != null) OpenSettings(Program.OpenSettingsPage);
         }
 
@@ -560,7 +591,9 @@ namespace WinNotch
             }
             catch { dpiX = 96; }
             displayScale = dpiX / 96f;
-            canvasH = (int)Math.Ceiling((2 * RowHeight + Math.Max(ExpandedH, MusicH) + IslandH + 8 + ShadowPad) * displayScale);
+            // Room for the tallest page (a full agents list or mixer), its rounded bottom and its shadow.
+            float tallest = Math.Max(Math.Max(ExpandedH, MusicH), Math.Max(AgentsMostH, 8 + (1 + MixerRowsMost) * MixerRowH + 10));
+            canvasH = (int)Math.Ceiling((2 * RowHeight + tallest + IslandH + 8 + ShadowPad) * displayScale);
             canvasW = 0;
             groupX.Clear(); // pixel positions from another scale; they re-seed in place
             UpdateTargetWidth();
@@ -657,6 +690,15 @@ namespace WinNotch
                 lastNetTime = 0; // fresh baseline, no stale rate
                 SampleNetwork();
             }
+            if (item == Item.ClaudeWeek && Program.Script == null)
+            {
+                // Claude Code tells its usage only to a status line: WinNotch becomes it while
+                // the ring is on (if Claude Code has none of its own), and stops when it's off.
+                if (Shows(item)) AgentHook.InstallStatusLine();
+                else AgentHook.RemoveStatusLine();
+            }
+            if ((item & UsageItems) != 0 && Shows(item)) AgentUsage.Refresh(0);
+            if (item == Item.ClaudeWeek && Shows(item)) AgentUsage.Ask(true);
             UpdateSensorNeeds();
             sensors.Poke();
             if ((shown & FrameItems) != 0) frames.Start();
@@ -901,7 +943,7 @@ namespace WinNotch
             else if (inside && hovering) mixerVisited = true;
             if (!AgentsOpen) agentsVisited = false;
             else if (inside && hovering) agentsVisited = true;
-            if (!inside) dwellBlocked = false;
+            if (!inside) { dwellBlocked = false; hoverBlocked = false; }
 
             WatchMenu();
             if (menu.Visible || pressing || dragging || seeking || volumeDragging || cardPressing || cardDragging || barDragging || dialDragging || shotPressing || mixerDragging >= 0)
@@ -911,7 +953,7 @@ namespace WinNotch
                 hoverSince = -1;
                 leaveSince = -1;
             }
-            else if (inside)
+            else if (inside && !hoverBlocked)
             {
                 leaveSince = -1;
                 if (!hovering)
@@ -995,7 +1037,7 @@ namespace WinNotch
                     sequence.Start();
                 }
             }
-            CheckCapsLock();
+            if (Program.Script == null) CheckCapsLock();
             UpdateMediaTimer();
             UpdateClickThrough();
             UpdatePinnedHover(inside, now);
@@ -1256,6 +1298,7 @@ namespace WinNotch
 
         bool IsCovered()
         {
+            if (Program.Script != null) return false; // a made-up desktop: nothing covers it
             Rectangle area = notchRect;
             bool found = false;
             IntPtr self = Handle;
@@ -1321,6 +1364,13 @@ namespace WinNotch
                 mem = status.dwMemoryLoad / 100.0;
                 memTotal = status.ullTotalPhys;
                 memUsed = status.ullTotalPhys - status.ullAvailPhys;
+                if (Program.Script != null)
+                {
+                    // Playing a script: a made-up 32 GB that's a little over a third in use.
+                    memTotal = 32UL << 30;
+                    mem = 0.38 + 0.015 * Math.Sin(Environment.TickCount / 9000.0);
+                    memUsed = (ulong)(mem * memTotal);
+                }
             }
 
             Native.SYSTEM_POWER_STATUS power;
@@ -1391,6 +1441,8 @@ namespace WinNotch
             rt = Math.Min(rt, h / 2f);
             float rb = Math.Max(0f, Math.Min((Lerp(BumpBottom, NotchBottom, q) + (DetailBottom - NotchBottom) * dq) * s, h - rt));
             float x0 = (canvasW - w) / 2f;
+            shapeNow = new RectangleF(x0 + rt, 0, w - 2 * rt, h);
+            shapeRbNow = rb;
 
             long t0 = Stopwatch.GetTimestamp();
             long t1, t2;
@@ -1436,9 +1488,11 @@ namespace WinNotch
             }
             Push();
             long t3 = Stopwatch.GetTimestamp();
-            if (Program.Debug) RenderTiming(t1 - t0, t2 - t1, t3 - t2);
+            if (Program.Debug) { RenderTiming(t1 - t0, t2 - t1, t3 - t2); DumpLayout(); }
         }
 
+        RectangleF shapeNow; // this frame's shape between its top corners, in canvas pixels
+        float shapeRbNow;    // and its bottom corners' radius
         RectangleF island; // this frame's island (see Activities.cs), empty when there's none
         float islandRt, islandRb;
 
@@ -1562,7 +1616,7 @@ namespace WinNotch
         float PinSlot { get { return 18f; } }
 
         static readonly Group[] GroupOrder =
-            { Group.Timer, Group.Agent, Group.Cpu, Group.Ram, Group.Gpu, Group.Disk, Group.Fps, Group.Media, Group.Network, Group.Date, Group.Battery, Group.Privacy };
+            { Group.Timer, Group.Agent, Group.Cpu, Group.Ram, Group.Gpu, Group.Disk, Group.Codex, Group.Claude, Group.Gemini, Group.Fps, Group.Media, Group.Network, Group.Date, Group.Battery, Group.Privacy };
 
         static Item ItemsOf(Group group)
         {
@@ -1574,6 +1628,9 @@ namespace WinNotch
                 case Group.Fps: return Item.Fps | Item.FpsLow;
                 case Group.Network: return Item.Network;
                 case Group.Disk: return Item.Disk;
+                case Group.Codex: return Item.CodexWeek;
+                case Group.Claude: return Item.ClaudeWeek;
+                case Group.Gemini: return Item.GeminiWeek;
                 case Group.Timer: return Item.None; // not a choice: shown while a timer runs
                 case Group.Agent: return Item.None; // while Claude Code or Codex works
                 case Group.Privacy: return Item.None; // while the camera, microphone or location is in use
@@ -1793,7 +1850,7 @@ namespace WinNotch
                     ClearRowOffset();
                 }
                 if (Shows(Item.Clock))
-                    PutText(DateTime.Now.ToString("HH:mm", English), fontTime, 255, header, center, bottom, 0, true);
+                    PutText(Program.Now.ToString("HH:mm", English), fontTime, 255, header, center, bottom, 0, true);
                 // At the open shape's ends (like the groups, laid out open and revealed by the
                 // shape), not the moving edge: shrinking, they slid over the outer groups.
                 float openW = (notchW + (detailWTarget - headerWTarget) * (float)dp) * s, openX = (canvasW - openW) / 2f;
@@ -1959,6 +2016,19 @@ namespace WinNotch
                 if (MusicFull) CloseMusic();
                 else OpenMusic(false);
             }
+            else if (click && pressGroup == Group.Agent)
+            {
+                // The page with each session (the group itself can be long-pressed and moved).
+                if (AgentsOpen) CloseAgents();
+                else OpenAgents(true);
+                StartAnimation();
+            }
+            else if (click && pressGroup == Group.Timer)
+            {
+                if (TimerOpen) CloseTimer();
+                else OpenTimer(true);
+                StartAnimation();
+            }
         }
 
         void BeginDrag()
@@ -2107,7 +2177,19 @@ namespace WinNotch
             if (!result.Contains(ClockSlot)) result.Insert(result.Count / 2, ClockSlot);
             if (!result.Contains((int)Group.Timer)) result.Insert(0, (int)Group.Timer);
             if (!result.Contains((int)Group.Agent)) result.Insert(result.IndexOf((int)Group.Timer) + 1, (int)Group.Agent);
-            foreach (var g in GroupOrder) if (!result.Contains((int)g)) result.Add((int)g);
+            // A group it doesn't mention (one added since) goes right after the one it follows
+            // by default, so it turns up beside its neighbours rather than at the far end.
+            for (int i = 0; i < GroupOrder.Length; i++)
+            {
+                if (result.Contains((int)GroupOrder[i])) continue;
+                int at = result.Count;
+                for (int j = i - 1; j >= 0; j--)
+                {
+                    int before = result.IndexOf((int)GroupOrder[j]);
+                    if (before >= 0) { at = before + 1; break; }
+                }
+                result.Insert(at, (int)GroupOrder[i]);
+            }
             return result;
         }
 
@@ -2147,6 +2229,17 @@ namespace WinNotch
                     x = Meter(x, bottom, Nan0(sensors.DiskActive), alpha, draw);
                     return Slot(Percent(sensors.DiskActive), "88%", x, bottom, alpha, draw);
 
+                case Group.Codex:
+                case Group.Claude:
+                case Group.Gemini:
+                {
+                    // This week's share of the limit, as a meter (a ring, by default) and a percent.
+                    float week = group == Group.Codex ? AgentUsage.CodexWeek : group == Group.Claude ? AgentUsage.ClaudeWeek : AgentUsage.GeminiWeek;
+                    x = Head(group == Group.Codex ? "CODEX" : group == Group.Claude ? "CLAUDE" : "GEMINI", x, bottom, alpha, draw);
+                    x = Meter(x, bottom, Nan0(week), alpha, draw);
+                    return Slot(Percent(week), "88%", x, bottom, alpha, draw);
+                }
+
                 case Group.Gpu:
                     x = Head("GPU", x, bottom, alpha, draw);
                     if (Shows(Item.Gpu)) { x = Next(x, ref first); x = Meter(x, bottom, Nan0(sensors.GpuUsage), alpha, draw); x = Slot(Percent(sensors.GpuUsage), "88%", x, bottom, alpha, draw); }
@@ -2181,7 +2274,7 @@ namespace WinNotch
 
                 case Group.Date:
                     // Measured with a long sample so the width doesn't change from day to day.
-                    return Slot(DateTime.Now.ToString("ddd, MMM d", English), "Wed, Sep 30", x, bottom, alpha, draw, fontDate, 165);
+                    return Slot(Program.Now.ToString("ddd, MMM d", English), "Wed, Sep 30", x, bottom, alpha, draw, fontDate, 165);
 
                 case Group.Media:
                     return DrawMediaGroup(x, bottom, alpha, draw);
@@ -2403,6 +2496,7 @@ namespace WinNotch
             var blend = new Native.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = WindowAlpha, AlphaFormat = 1 };
             Native.UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
             if (Program.RecordDir != null) CaptureFrame();
+            if (Program.ScriptOut != null) ScriptFrame();
         }
 
         // MARK: Menu
@@ -2479,9 +2573,23 @@ namespace WinNotch
             AddShowItem(showMenu, Item.Ram, "RAM");
             AddShowItem(showMenu, Item.Network, "Network speed");
             AddShowItem(showMenu, Item.Disk, "Disk activity");
+            var weekMenu = SubMenu("Weekly usage");
+            AddShowItem(weekMenu, Item.CodexWeek, "Codex");
+            AddShowItem(weekMenu, Item.ClaudeWeek, "Claude Code");
+            AddShowItem(weekMenu, Item.GeminiWeek, "Gemini (Antigravity)");
+            showMenu.DropDownItems.Add(weekMenu);
             AddShowItem(showMenu, Item.Clock, "Clock");
             AddShowItem(showMenu, Item.Date, "Date");
             AddShowItem(showMenu, Item.Battery, "Battery");
+            // Claude Code and Codex at work, and their popups when they finish or need you:
+            // where either is installed, ticked here like the GPU's items (off at first).
+            if (AgentsInstalled)
+            {
+                var agentsItem = new ToolStripMenuItem("Claude Code and Codex");
+                agentsItem.Click += delegate { SetLive(LiveKind.Agents, !LiveOn(LiveKind.Agents)); agentsItem.Checked = LiveOn(LiveKind.Agents); };
+                showMenu.DropDownOpening += delegate { agentsItem.Checked = LiveOn(LiveKind.Agents); };
+                showMenu.DropDownItems.Add(agentsItem);
+            }
             showMenu.DropDownItems.Add(new ToolStripSeparator());
             var meters = SubMenu("Meters");
             var barItem = new ToolStripMenuItem("Bar");
@@ -2588,6 +2696,14 @@ namespace WinNotch
                 case Item.FpsLow: return frames.Error;
                 case Item.Battery: return battery < 0 ? "No battery found" : null;
                 case Item.Disk: return sensors.DiskMissing ? "Disk counters not available" : null;
+                case Item.CodexWeek: return AgentUsage.CodexInstalled || Program.Script != null ? null : "Codex not found";
+                case Item.GeminiWeek: return AgentUsage.AntigravityInstalled || Program.Script != null ? null : "Antigravity not found";
+                case Item.ClaudeWeek:
+                    if (Program.Script != null) return null;
+                    if (!AgentHook.ClaudeInstalled) return "Claude Code not found";
+                    // Asked in the background through claude.exe; without it, only a status line hears.
+                    if (AgentUsage.ClaudeExe != null) return null;
+                    return AgentHook.StatusLineOwner() == AgentHook.StatusLine.Other ? "Claude Code already has a status line" : null;
                 default: return null;
             }
         }
@@ -2762,6 +2878,7 @@ namespace WinNotch
         [DllImport("gdi32.dll")]
         public static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER info, uint usage, out IntPtr bits, IntPtr section, uint offset);
         [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+        [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
         [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFontW")]
         public static extern IntPtr CreateFont(int height, int width, int escapement, int orientation, int weight,
             uint italic, uint underline, uint strikeOut, uint charSet, uint outPrecision, uint clipPrecision,
