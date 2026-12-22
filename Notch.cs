@@ -42,9 +42,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyProduct("WinNotch")]
 [assembly: System.Reflection.AssemblyDescription("A notch for Windows")]
 [assembly: System.Reflection.AssemblyCopyright("MIT License")]
-[assembly: System.Reflection.AssemblyVersion("1.0.4.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.4.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.4")]
+[assembly: System.Reflection.AssemblyVersion("1.0.5.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.5.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.5")]
 
 namespace WinNotch
 {
@@ -289,7 +289,8 @@ namespace WinNotch
         // Frame pacing: a helper thread waits for each compositor frame and asks the UI
         // thread for one step, never queuing more than one.
         volatile bool animating;
-        int frameQueued;
+        int frameQueued;         // 1 from when a frame is asked for until it's been drawn
+        long frameDone;          // when the last one was (Stopwatch ticks)
         readonly AutoResetEvent frameSignal = new AutoResetEvent(false);
         Action frameAction;
         int animFrames;
@@ -933,6 +934,7 @@ namespace WinNotch
                 hot = new Rectangle(cx - half, screen.Y, half * 2, (int)((BumpH + 2) * scale));
             }
 
+            EndLostPress(now);
             if (pressing && !dragging && now - pressTime >= LongPress) BeginDrag();
             CheckCardPress(now);
             if (testPointer.HasValue) { c.X = testPointer.Value.X; c.Y = testPointer.Value.Y; } // a tour pointing at things
@@ -1062,6 +1064,36 @@ namespace WinNotch
             Evaluate();
         }
 
+        bool pressSeen;              // the button was seen down during this press
+        double pressGoneSince = -1;
+
+        /// A press or drag whose release never arrived (something else took the mouse) ends once
+        /// the button is seen to be up: otherwise it held the notch open and drawing forever.
+        void EndLostPress(double now)
+        {
+            bool holding = pressing || dragging || seeking || volumeDragging || barDragging || dialDragging
+                || cardPressing || cardDragging || shotPressing || shelfPress >= 0 || mixerDragging >= 0;
+            if (!holding || Program.Script != null || Program.Tour != null)
+            {
+                pressSeen = false;
+                pressGoneSince = -1;
+                return;
+            }
+            if (Held(SystemInformation.MouseButtonsSwapped ? 0x02 : 0x01))
+            {
+                pressSeen = true;
+                pressGoneSince = -1;
+                return;
+            }
+            if (!pressSeen) return;
+            if (pressGoneSince < 0) { pressGoneSince = now; return; }
+            if (now - pressGoneSince < 0.15) return; // the release is likely on its way
+            Program.Log("drag: the release never came, ending it");
+            pressSeen = false;
+            pressGoneSince = -1;
+            OnRelease(new MouseEventArgs(MouseButtons.Left, 1, lastPointer.X, lastPointer.Y, 0));
+        }
+
         int eventCount, windowEventCount, coverageChecks;
 
         void CheckCoverage()
@@ -1142,6 +1174,12 @@ namespace WinNotch
                 {
                     // Blocks until the compositor's next frame: vsync pacing at the display's rate.
                     if (Native.DwmFlush() != 0) Thread.Sleep(4);
+                    // Windows hands out posted messages (these frames) before mouse and keyboard
+                    // input. A frame that takes longer than the display's had the next one waiting
+                    // the moment it ended, so input never got a turn: a drag's button release
+                    // stayed in the queue, and the drag, and the animation with it, never ended.
+                    // So the next is asked for only once the last has been drawn for a moment.
+                    if (Stopwatch.GetTimestamp() - Interlocked.Read(ref frameDone) < Stopwatch.Frequency / 1000) continue;
                     if (Interlocked.Exchange(ref frameQueued, 1) == 0)
                     {
                         try { BeginInvoke(frameAction); }
@@ -1153,7 +1191,16 @@ namespace WinNotch
 
         void Frame()
         {
-            Interlocked.Exchange(ref frameQueued, 0);
+            try { DrawFrame(); }
+            finally
+            {
+                Interlocked.Exchange(ref frameDone, Stopwatch.GetTimestamp());
+                Interlocked.Exchange(ref frameQueued, 0);
+            }
+        }
+
+        void DrawFrame()
+        {
             if (!animating) return;
             CatchUpTimers();
             if (!animating) return;
