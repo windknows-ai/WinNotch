@@ -439,7 +439,7 @@ namespace WinNotch
                 MixerRow(i + 1, app, null, app.Name, null, mixerDragging == i + 1 ? volumeFraction : app.Volume, app.Muted, app.Peak, left, y, right, alpha, false);
             }
             if (mixerApps.Count == 0)
-                PutText("No apps are playing sound", fontSmall, 115, alpha, (int)Math.Round((left + right) / 2), (int)Math.Round(top + 2 * MixerRowH * s - 6 * s), 0, true, (int)Math.Round(top + MixerRowH * s));
+                PutText("No apps are playing sound", fontSmall, 150, alpha, (int)Math.Round((left + right) / 2), (int)Math.Round(top + 2 * MixerRowH * s - 6 * s), 0, true, (int)Math.Round(top + MixerRowH * s));
         }
 
         void MixerRow(int index, AppAudio app, string glyph, string name, string note, float level, bool muted, float peak, float left, float y, float right, float alpha, bool device)
@@ -465,7 +465,7 @@ namespace WinNotch
                     }
                     cg.InterpolationMode = old;
                 }
-                else PutColored(IconVolume2, iconFont, Color.FromArgb(muted ? 110 : 200, 200, 200), alpha, (int)Math.Round(left + icon / 2), (int)Math.Round(cy + 9 * s), 0, (int)Math.Round(cy - 9 * s));
+                else PutColored(IconVolume2, iconFont, Color.FromArgb(muted ? 145 : 200, 200, 200), alpha, (int)Math.Round(left + icon / 2), (int)Math.Round(cy + 9 * s), 0, (int)Math.Round(cy - 9 * s));
                 if (muted)
                     using (var pen = new Pen(Dim(Red, alpha), 1.6f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                         cg.DrawLine(pen, iconRect.Left + 1 * s, iconRect.Bottom - 1 * s, iconRect.Right - 1 * s, iconRect.Top + 1 * s);
@@ -477,12 +477,12 @@ namespace WinNotch
             int textBottom = (int)Math.Round(cy + 9 * s), textTop = (int)Math.Round(cy - 9 * s);
             int nameEnd = PutText(Fit(name, device ? fontValue : fontLabel, (int)nameW - (note != null ? Measure(note, fontSmall) + (int)Math.Round(6 * s) : 0)),
                 device ? fontValue : fontLabel, muted ? 130 : device ? 245 : 215, alpha, (int)Math.Round(nameX), textBottom, -1, true, textTop);
-            if (note != null) PutText(note, fontSmall, 130, alpha, nameEnd + (int)Math.Round(6 * s), textBottom, -1, true, textTop);
+            if (note != null) PutText(note, fontSmall, 158, alpha, nameEnd + (int)Math.Round(6 * s), textBottom, -1, true, textTop);
 
             string value = Math.Round(level * 100).ToString(English);
             int valueW = Measure("100", fontLabel);
             float barX = nameX + nameW + 8 * s, barRight = right - valueW - 12 * s;
-            PutText(value, fontLabel, muted ? 110 : 200, alpha, (int)Math.Round(right), textBottom, 1, true, textTop);
+            PutText(value, fontLabel, muted ? 145 : 200, alpha, (int)Math.Round(right), textBottom, 1, true, textTop);
             if (barRight - barX < 30 * s) return;
             float bh = Math.Max(3, (float)Math.Round(4 * s)), by = cy - bh / 2;
             var bar = new RectangleF(barX, by, barRight - barX, bh);

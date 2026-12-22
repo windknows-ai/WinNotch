@@ -23,9 +23,10 @@ namespace WinNotch
         Privacy = 256, Screenshot = 512, Agents = 1024,
         All = Volume | Brightness | Charging | Bluetooth | CapsLock | Microphone | Media | Privacy | Screenshot | Agents,
         /// Added after the first settings were saved: on for everyone until switched off.
-        Newer = Privacy | Screenshot,
-        /// Off until chosen (in the Show menu or the settings): Claude Code and Codex at work.
-        Default = All & ~Agents,
+        Newer = Screenshot,
+        /// Off until chosen (in the Show menu or the settings): Claude Code and Codex at work,
+        /// and the camera, microphone or location in use.
+        Default = All & ~Agents & ~Privacy,
     }
 
     sealed partial class NotchWindow
@@ -80,6 +81,7 @@ namespace WinNotch
             Settings.Set("live", live.ToString());
             Settings.Set("liveNewer", "1");
             UpdateSensorNeeds();
+            UpdatePrivacy();
             UpdateTargetWidth(); // the privacy dots and the agents' group come and go with theirs
             StartAnimation();
         }
@@ -115,7 +117,8 @@ namespace WinNotch
             bluetooth.LowBattery += OnBluetoothLow;
             bluetooth.Start(post);
             SystemEvents.PowerModeChanged += OnPowerMode;
-            StartPrivacy(post);
+            livePost = post;
+            UpdatePrivacy();
             StartScreenshots(post);
             StartAgents(post);
         }
@@ -123,7 +126,7 @@ namespace WinNotch
         void StopLive()
         {
             SystemEvents.PowerModeChanged -= OnPowerMode;
-            privacy.Stop();
+            if (privacy != null) privacy.Stop();
             StopScreenshots();
             StopAgents();
             if (audio != null) audio.Stop();
@@ -262,7 +265,7 @@ namespace WinNotch
                     int x = l + (int)Math.Round(4 * s);
                     if (plugged) x = PutIcon(IconBolt, Green, a, x, b) + (int)Math.Round(8 * s);
                     x = PutText(plugged ? "Charging" : "On battery", fontValue, 255, a, x, b, -1, true);
-                    if (left != null) PutText(left, fontLabel, 150, a, x + (int)Math.Round(8 * s), b, -1, true);
+                    if (left != null) PutText(left, fontLabel, 165, a, x + (int)Math.Round(8 * s), b, -1, true);
                     int end = r - (int)Math.Round(4 * s);
                     int start = PutText(battery + "%", fontValue, 255, a, end, b, 1, true);
                     BatteryGlyph(start - (int)Math.Round(8 * s), b, a, plugged ? Green : battery <= 20 ? Red : Color.FromArgb(235, 235, 235), true);
@@ -294,7 +297,7 @@ namespace WinNotch
                     int x = l + (int)Math.Round(4 * s);
                     x = Keycap(x, b, a, on) + (int)Math.Round(10 * s);
                     PutText("Caps Lock", fontValue, 255, a, x, b, -1, true);
-                    PutColored(on ? "On" : "Off", fontLabel, on ? Green : Color.FromArgb(150, 150, 150), a, r - (int)Math.Round(4 * s), b, 1);
+                    PutColored(on ? "On" : "Off", fontLabel, on ? Green : Color.FromArgb(165, 165, 165), a, r - (int)Math.Round(4 * s), b, 1);
                 },
             });
         }

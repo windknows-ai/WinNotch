@@ -79,14 +79,16 @@ Rest the pointer on it for a moment and it drops open into live charts:
   passed on through ntfy (Android, iPhone), Bark (iPhone) or a webhook of your own; by default
   only while you're away (locked, or no input for 5 minutes). [How to set it up](#notifications-to-your-phone).
 - **Arrange by dragging:** long-press a group in the open notch and drag it where you want it
-  (the clock stays in the middle); long-press a chart card to reorder the cards.
+  (the clock, with the date beside it, stays between the two sides); long-press a chart card
+  to reorder the cards.
 - **Bars or rings** for usage meters.
 - **Live activities:** the notch pops up on its own for a moment when the volume or
   brightness changes, the song changes, the charger is plugged in or out, a Bluetooth device
   connects (with its battery, and again when it runs low), or Caps Lock or the microphone mute
   is switched. Point at the volume popup to hold it: drag its bar or turn the wheel to set the
   volume, click it for the mixer.
-- **Camera, microphone and location in use:** when an app starts using one, the notch says
+- **Camera, microphone and location in use** (off until you switch it on in Settings →
+  Activities): when an app starts using one, the notch says
   which app; while it's in use, a dot shows (green for the camera, orange for the microphone,
   blue for location), in the header and on the bump. Read from what Windows records for its
   privacy settings, so it covers every app.
@@ -338,7 +340,8 @@ turn them off: while they're on, the AMLL TTML Database's list of songs is downl
 from GitHub; for songs not found there, the title, artist, album and length are sent to
 lrclib.net. What comes back is kept in `%APPDATA%\WinNotch\lyrics`. The visualizer
 analyzes the sound in memory as it plays; nothing is recorded or saved. Which apps use the
-camera, microphone or location is read from Windows' own record of it; Claude Code's and
+camera, microphone or location is read from Windows' own record of it, and only with that
+activity on; Claude Code's and
 Codex's state from the ends of their session logs in your user folder. Neither is kept or sent
 anywhere. With the Claude Code hooks on, Claude Code runs `WinNotch.exe --agent-hook`, which
 passes the event (the tool's name and a few words about it) to the running notch as a window

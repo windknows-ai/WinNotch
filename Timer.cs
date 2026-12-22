@@ -402,7 +402,7 @@ namespace WinNotch
             int brightness = active && !running ? 160 : 250;
             PutDigits(time, face, Color.FromArgb(brightness, brightness, brightness), alpha, cx - digitsW / 2f,
                 (int)Math.Round(cy + 14 * s - lift), (int)Math.Round(cy - 14 * s - lift));
-            if (caption.Length > 0) PutText(caption, fontSmall, 120, alpha, (int)Math.Round(cx), (int)Math.Round(cy + 24 * s), 0, true, (int)Math.Round(cy + 8 * s));
+            if (caption.Length > 0) PutText(caption, fontSmall, 150, alpha, (int)Math.Round(cx), (int)Math.Round(cy + 24 * s), 0, true, (int)Math.Round(cy + 8 * s));
 
             // The round buttons, at the right.
             float bd = 36 * s, gap = 10 * s, bx = right - bd;
@@ -445,7 +445,7 @@ namespace WinNotch
                     : "Ends " + Program.Now.AddSeconds(TimerLeft).ToString("HH:mm", English);
                 int titleBottom = (int)Math.Round(rowA + 10 * s), titleTop = (int)Math.Round(rowA - 10 * s);
                 int end = PutText(title, fontValue, 240, alpha, (int)Math.Round(mid), titleBottom, -1, true, titleTop);
-                PutText(status, fontSmall, 130, alpha, end + (int)Math.Round(10 * s), titleBottom, -1, true, titleTop);
+                PutText(status, fontSmall, 158, alpha, end + (int)Math.Round(10 * s), titleBottom, -1, true, titleTop);
             }
 
             if (list) { DrawLapList(mid, Math.Min(bx - 22 * s, mid + 250 * s), rowA + 14 * s, h - 8 * s, alpha); return; }
@@ -539,7 +539,7 @@ namespace WinNotch
                     using (var path = RoundRect(rect, rect.Height / 2))
                     using (var fill = new SolidBrush(Gray(66, alpha)))
                         cg.FillPath(fill, path);
-                PutText(names[i], fontSmall, selected ? 245 : 140, alpha, (int)Math.Round(rect.X + rect.Width / 2), (int)Math.Round(rect.Bottom), 0, true, (int)Math.Round(rect.Y));
+                PutText(names[i], fontSmall, selected ? 245 : 160, alpha, (int)Math.Round(rect.X + rect.Width / 2), (int)Math.Round(rect.Bottom), 0, true, (int)Math.Round(rect.Y));
                 bool toStopwatch = i == 1;
                 AddHit(rect, pt => { SetStopwatchMode(toStopwatch); Render(); }, "timer: " + names[i]);
                 tx += widths[i];
@@ -577,11 +577,11 @@ namespace WinNotch
                 double length = current ? SwElapsed - lapMark : laps[n];
                 double total = current ? SwElapsed : LapTotal(n);
                 int top = (int)Math.Round(y + row * rowH), rowBottom = (int)Math.Round(y + (row + 1) * rowH);
-                PutText("Lap " + (n + 1), fontSmall, current ? 170 : 110, alpha, (int)Math.Round(x), rowBottom, -1, true, top);
+                PutText("Lap " + (n + 1), fontSmall, current ? 190 : 148, alpha, (int)Math.Round(x), rowBottom, -1, true, top);
                 Color color = current ? Color.FromArgb(235, 235, 235) : n == fastest ? Green : n == slowest ? Red : Color.FromArgb(200, 200, 200);
                 PutDigits(Elapsed(length, true), fontSmall, color, alpha, timeX, rowBottom, top);
                 string sum = Elapsed(total, true);
-                PutDigits(sum, fontSmall, Color.FromArgb(105, 105, 105), alpha, right - DigitsWidth(sum, fontSmall), rowBottom, top);
+                PutDigits(sum, fontSmall, Color.FromArgb(148, 148, 148), alpha, right - DigitsWidth(sum, fontSmall), rowBottom, top);
                 if (row + 1 < visible && row + lapScroll + 1 < rows)
                     using (var pen = new Pen(Gray(28, alpha), 1f))
                         cg.DrawLine(pen, x, rowBottom + 0.5f, right, rowBottom + 0.5f);
@@ -716,7 +716,7 @@ namespace WinNotch
                 using (var path = RoundRect(rect, height / 2))
                 using (var fill = new SolidBrush(Gray(48, alpha)))
                     cg.FillPath(fill, path);
-            PutText(label, fontSmall, selected ? 245 : 135, alpha, (int)Math.Round(x + width / 2), (int)Math.Round(rect.Bottom), 0, true, (int)Math.Round(rect.Y));
+            PutText(label, fontSmall, selected ? 245 : 160, alpha, (int)Math.Round(x + width / 2), (int)Math.Round(rect.Bottom), 0, true, (int)Math.Round(rect.Y));
             AddHit(rect, pt => { action(); Render(); }, "timer: " + label);
             return x + width;
         }

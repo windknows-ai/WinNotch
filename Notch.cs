@@ -42,9 +42,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyProduct("WinNotch")]
 [assembly: System.Reflection.AssemblyDescription("A notch for Windows")]
 [assembly: System.Reflection.AssemblyCopyright("MIT License")]
-[assembly: System.Reflection.AssemblyVersion("1.0.5.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.5.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.5")]
+[assembly: System.Reflection.AssemblyVersion("1.0.6.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.6.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.6")]
 
 namespace WinNotch
 {
@@ -335,7 +335,7 @@ namespace WinNotch
         // Text: GDI ClearType needs an opaque background, so content is drawn onto an opaque
         // black buffer (text with GDI, bars with GDI+), then copied into the notch with full
         // alpha. The notch is solid black there anyway, so the result is identical, only sharp.
-        IntPtr fontLabel, fontValue, fontTime, fontDate, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge, fontDial, fontDialSmall, fontLyric;
+        IntPtr fontLabel, fontValue, fontTime, fontClock, fontStack, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge, fontDial, fontDialSmall, fontLyric;
         float fontScale;
         IntPtr dibBits;
         IntPtr contentDc, contentDib, contentOld, contentBits;
@@ -597,13 +597,23 @@ namespace WinNotch
             canvasH = (int)Math.Ceiling((2 * RowHeight + tallest + IslandH + 8 + ShadowPad) * displayScale);
             canvasW = 0;
             groupX.Clear(); // pixel positions from another scale; they re-seed in place
+            clockX = float.NaN;
             UpdateTargetWidth();
             notchW = notchWTarget;
             wv = 0;
+            rowsOut = Rows;
         }
 
         internal bool TwoRows { get; private set; }
-        float NotchH { get { return TwoRows && lowerRow.Exists(Shows) ? RowHeight * 2 : RowHeight; } }
+        /// How many rows the header has (the second only while something in it shows), and how
+        /// many are out right now: a row comes and goes smoothly.
+        int Rows { get { return TwoRows && lowerRow.Exists(Shows) ? 2 : 1; } }
+        float rowsOut = 1;
+        /// The header's height, in DIPs.
+        float NotchH { get { return RowHeight * rowsOut; } }
+        /// The open shape's height without the detail: an activity in the header's place is one
+        /// row, however many the header has.
+        float OpenH { get { return Lerp(NotchH, RowHeight, Smooth(activityMix)); } }
         int rowOffset;
         readonly System.Collections.Generic.List<Group> lowerRow = new System.Collections.Generic.List<Group>();
 
@@ -626,7 +636,8 @@ namespace WinNotch
                 fontLabel = MakeFont(11.5f, 400);
                 fontValue = MakeFont(12.5f, 600);
                 fontTime = MakeFont(15f, 600);
-                fontDate = MakeFont(12f, 400);
+                fontClock = MakeFont(22f, 600, true);
+                fontStack = MakeFont(10.6f, 700);
                 iconFont = MakeIconFont(16f);
                 mediaIconFont = MakeIconFont(19f);
                 fontTitle = MakeFont(18f, 600, true);
@@ -660,8 +671,9 @@ namespace WinNotch
             notchWTarget = ActivityVisible && !IslandMode ? Clamp(activity.Width, MinNotchW, maxNotchW) : headerWTarget;
             detailWTarget = DetailWidth();
             int w = (int)(headerWTarget * scale);
-            notchRect = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y, w, (int)(NotchH * scale));
+            notchRect = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y, w, (int)(Rows * RowHeight * scale));
             SizeCanvas(false);
+            if (IsHandleCreated && rowsOut != Rows) StartAnimation(); // the second row comes or goes
         }
 
         /// The window (and its drawing buffers) is as wide as the widest shape it may draw, plus
@@ -802,10 +814,10 @@ namespace WinNotch
 
         void DeleteFonts()
         {
-            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontDate, iconFont, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge, fontDial, fontDialSmall, fontLyric })
+            foreach (var font in new[] { fontLabel, fontValue, fontTime, fontClock, fontStack, iconFont, mediaIconFont, fontTitle, fontBody, fontSmall, pinFont, fontBadge, fontDial, fontDialSmall, fontLyric })
                 if (font != IntPtr.Zero) Native.DeleteObject(font);
             measured.Clear(); // keyed by font handle, which may be reused
-            fontLabel = fontValue = fontTime = fontDate = iconFont = mediaIconFont = fontTitle = fontBody = fontSmall = pinFont = fontBadge = fontDial = fontDialSmall = fontLyric = IntPtr.Zero;
+            fontLabel = fontValue = fontTime = fontClock = fontStack = iconFont = mediaIconFont = fontTitle = fontBody = fontSmall = pinFont = fontBadge = fontDial = fontDialSmall = fontLyric = IntPtr.Zero;
         }
 
         IntPtr CreateDib(out IntPtr bits)
@@ -923,7 +935,7 @@ namespace WinNotch
                 // The shape as drawn right now: while a narrow activity shows, pointing beside
                 // it (where the wider header would be) mustn't count.
                 int w = (int)(Lerp(BumpW, notchW, (float)Math.Min(1, p)) * scale);
-                hot = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y, w, (int)(NotchH * scale));
+                hot = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y, w, (int)(OpenH * scale));
                 hot.Inflate((int)(8 * scale), 0);
                 hot.Height += (int)(8 * scale);
             }
@@ -1263,7 +1275,7 @@ namespace WinNotch
                 wv = 0;
             }
             UpdateLayout();
-            bool layoutSettled = StepLayout(dt);
+            bool layoutSettled = StepLayout(dt) & StepRows(dt, nearlyClosed);
             bool activitySettled = StepActivity(dt);
             bool expandSettled = StepExpand(dt);
             bool peekSettled = StepPeek(dt);
@@ -1483,7 +1495,7 @@ namespace WinNotch
             float q = (float)p, dq = (float)dp;
             // Bump → notch by q; the detail adds width, height and rounder corners by dq.
             float w = (Lerp(BumpW, notchW, q) + (detailWTarget - headerWTarget) * dq) * s;
-            float h = (Math.Max(2f, Lerp(BumpH, NotchH, q)) + DetailHeight * dq) * s;
+            float h = (Math.Max(2f, Lerp(BumpH, OpenH, q)) + DetailHeight * dq) * s;
             float rt = Math.Max(0.5f, Lerp(BumpTop, NotchTop, q)) * s;
             rt = Math.Min(rt, h / 2f);
             float rb = Math.Max(0f, Math.Min((Lerp(BumpBottom, NotchBottom, q) + (DetailBottom - NotchBottom) * dq) * s, h - rt));
@@ -1658,7 +1670,7 @@ namespace WinNotch
 
         // Layout, in DIPs: padding at each end, gap between groups, room around the clock,
         // gap between values inside a group.
-        const float WingPad = 16f, ItemGap = 21f, ClockGap = 28f, ValueGap = 9f;
+        const float WingPad = 16f, ItemGap = 21f, ClockGap = 21f, ValueGap = 9f;
         /// Room at each end for the pin (right) and the shelf's tray (left).
         float PinSlot { get { return 18f; } }
 
@@ -1694,7 +1706,44 @@ namespace WinNotch
             if (group == Group.Timer) return TimerBusy;
             if (group == Group.Agent) return AgentsBusy;
             if (group == Group.Privacy) return SensorsInUse().Count > 0;
+            if (group == Group.Date && Shows(Item.Clock)) return false; // part of the clock (see ClockText)
             return Shows(ItemsOf(group)) && (group != Group.Battery || battery >= 0);
+        }
+
+        // The clock and the date, both shown, are one mark at the notch's center, as on a watch
+        // face: the time large, and beside it the weekday over the date in small capitals, the
+        // two lines together as tall as the digits. Only without the clock is the date a group.
+
+        const float DateLine = 5.3f; // from the middle to the middle of either small line
+        static readonly Color WeekdayColor = Color.FromArgb(255, 105, 97); // a calendar's red
+
+        int DateStackWidth() { return Math.Max(Measure("WED", fontStack), Measure("NOV 30", fontStack)); }
+
+        int ClockWidth()
+        {
+            int time = Measure("00:00", fontClock);
+            if (!Shows(Item.Date)) return time;
+            return time + (int)Math.Round(7 * scale) + DateStackWidth();
+        }
+
+        void DrawClock(int center, int bottom, float alpha)
+        {
+            var now = Program.Now;
+            string time = now.ToString("HH:mm", English);
+            if (!Shows(Item.Date)) { PutText(time, fontClock, 255, alpha, center, bottom, 0, true); return; }
+            string day = now.ToString("ddd", English).ToUpperInvariant(), date = now.ToString("MMM d", English).ToUpperInvariant();
+            float s = scale, middle = bottom / 2f + 0.5f * s; // where the digits' middle is
+            int width = ClockWidth(), left = center - width / 2, edge = left + DateStackWidth();
+            SmallLine(day, fontStack, WeekdayColor, alpha, edge, middle - DateLine * s, 1);
+            SmallLine(date, fontStack, Color.FromArgb(190, 190, 190), alpha, edge, middle + DateLine * s, 1);
+            PutText(time, fontClock, 255, alpha, left + width - Measure("00:00", fontClock), bottom, -1, true);
+        }
+
+        /// One line of text around a height of its own.
+        void SmallLine(string text, IntPtr font, Color color, float alpha, int x, float middle, int align)
+        {
+            int half = (int)Math.Round(12 * scale), y = (int)Math.Round(middle);
+            PutText(text, font, color, alpha, x, y + half, align, true, y - half);
         }
 
         // MARK: Arrangement
@@ -1797,11 +1846,17 @@ namespace WinNotch
             var bottom = TakeLowerRow(left, right);
             int leftW = RowWidth(left), rightW = RowWidth(right);
             float content = Shows(Item.Clock)
-                ? 2 * Math.Max(leftW, rightW) + Measure("00:00", fontTime) + 2 * ClockGap * s
+                ? leftW + rightW + Math.Min(Math.Abs(rightW - leftW), MostSlack * s) + ClockWidth() + 2 * ClockGap * s
                 : leftW;
             // PinSlot: room for the pin at the right edge (and as much on the left, to stay centered).
             return 2 * (NotchTop + WingPad + PinSlot) * s + Math.Max(content, RowWidth(bottom));
         }
+
+        /// The clock is at the notch's center, unless one side is wider than the other by more
+        /// than this: then it gives way toward the narrow side, rather than leave a stretch of
+        /// empty black there.
+        const float MostSlack = 48f;
+        float clockTarget, clockX = float.NaN; // from the notch's center, in pixels; NaN: goes there at once
 
         /// Where each shown group belongs for the target width: the left side from the left
         /// edge, the right side up to the right edge (or one row centered without the clock).
@@ -1814,19 +1869,23 @@ namespace WinNotch
             groupTarget.Clear();
             groupW.Clear();
 
-            float clockSpace = Measure("00:00", fontTime) / 2f + ClockGap * s;
+            float clockSpace = ClockWidth() / 2f + ClockGap * s;
             var bottom = TakeLowerRow(left, right);
+            int over = Shows(Item.Clock) ? RowWidth(right) - RowWidth(left) : 0;
+            clockTarget = -Math.Sign(over) * Math.Max(0, Math.Abs(over) - MostSlack * s) / 2;
+            if (float.IsNaN(clockX)) clockX = clockTarget;
             foreach (var wing in new[] { left, right, bottom })
             {
                 int width = RowWidth(wing);
-                float x = wing == bottom || !Shows(Item.Clock) ? -width / 2f : wing == left ? -clockSpace - width : clockSpace;
+                float x = wing == bottom || !Shows(Item.Clock) ? -width / 2f : clockTarget + (wing == left ? -clockSpace - width : clockSpace);
                 foreach (var g in wing)
                 {
                     groupTarget[g] = x;
                     groupW[g] = GroupWidth(g);
                     x += groupW[g] + gap;
                 }
-            }            // New groups appear in place; gone ones are forgotten.
+            }
+            // New groups appear in place; gone ones are forgotten.
             foreach (var pair in groupTarget)
                 if (!groupX.ContainsKey(pair.Key)) groupX[pair.Key] = pair.Value;
             var gone = new System.Collections.Generic.List<Group>();
@@ -1847,10 +1906,21 @@ namespace WinNotch
                 if (Math.Abs(t - x) < 0.4f) x = t; else settled = false;
                 groupX[g] = x;
             }
+            clockX += (clockTarget - clockX) * k;
+            if (Math.Abs(clockTarget - clockX) < 0.4f) clockX = clockTarget; else settled = false;
             float liftTarget = dragging ? 1 : 0;
             lift += (liftTarget - lift) * (float)(1 - Math.Exp(-dt / 0.05));
             if (Math.Abs(liftTarget - lift) < 0.01f) lift = liftTarget; else settled = false;
             return settled;
+        }
+
+        /// Eases the second row in or out. True when it's there.
+        bool StepRows(double dt, bool nearlyClosed)
+        {
+            int rows = Rows;
+            rowsOut += (rows - rowsOut) * (float)(1 - Math.Exp(-dt / 0.07));
+            if (nearlyClosed || Math.Abs(rows - rowsOut) < 0.004f) rowsOut = rows;
+            return rowsOut == rows;
         }
 
         int DrawRow(System.Collections.Generic.List<Group> groups, int x, int bottom, float alpha)
@@ -1897,7 +1967,7 @@ namespace WinNotch
                     ClearRowOffset();
                 }
                 if (Shows(Item.Clock))
-                    PutText(Program.Now.ToString("HH:mm", English), fontTime, 255, header, center, bottom, 0, true);
+                    DrawClock(center + (int)Math.Round(clockX), bottom, header);
                 // At the open shape's ends (like the groups, laid out open and revealed by the
                 // shape), not the moving edge: shrinking, they slid over the outer groups.
                 float openW = (notchW + (detailWTarget - headerWTarget) * (float)dp) * s, openX = (canvasW - openW) / 2f;
@@ -1929,7 +1999,8 @@ namespace WinNotch
                 float pillLeft = Math.Max(gx - PillPadX * s, left + 1);
                 float pillRight = Math.Min(inkRight + PillPadX * s, right - 1);
                 var pill = new RectangleF(pillLeft, PillPadY * s, pillRight - pillLeft, bottom - 2 * PillPadY * s);
-                if (pill.Width > 0 && pill.Height > 0)
+                // (Music and running tasks have a capsule of their own, which lights up instead.)
+                if (pill.Width > 0 && pill.Height > 0 && dragGroup != Group.Media && dragGroup != Group.Agent)
                     using (var brush = new SolidBrush(Gray((int)(46 * lift), alpha)))
                     using (var path = RoundRect(pill, pill.Height / 2))
                         cg.FillPath(brush, path);
@@ -2092,7 +2163,7 @@ namespace WinNotch
         }
 
         /// Follows the pointer and works out where the group would drop: before the first other
-        /// shown item (the clock counts, at the center) whose middle is right of the group's.
+        /// shown item (the clock counts too) whose middle is right of the group's.
         void MoveDrag(int pointerX)
         {
             float s = scale;
@@ -2129,7 +2200,7 @@ namespace WinNotch
                 if (seq[i] == ClockSlot)
                 {
                     if (!Shows(Item.Clock) || toLower) continue;
-                    c = 0;
+                    c = clockTarget;
                 }
                 else
                 {
@@ -2282,8 +2353,11 @@ namespace WinNotch
                 {
                     // This week's share of the limit, as a meter (a ring, by default) and a percent.
                     float week = group == Group.Codex ? AgentUsage.CodexWeek : group == Group.Claude ? AgentUsage.ClaudeWeek : AgentUsage.GeminiWeek;
-                    x = Head(group == Group.Codex ? "CODEX" : group == Group.Claude ? "CLAUDE" : "GEMINI", x, bottom, alpha, draw);
-                    x = Meter(x, bottom, Nan0(week), alpha, draw);
+                    // Each in its own color (the ones its running tasks have), to tell the three
+                    // apart from each other and from the computer's readings.
+                    Color own = group == Group.Codex ? CodexColor : group == Group.Claude ? ClaudeColor : GeminiColor;
+                    x = PutText(group == Group.Codex ? "CODEX" : group == Group.Claude ? "CLAUDE" : "GEMINI", fontLabel, Dim(own, 0.88f), alpha, x, bottom, -1, draw) + (int)Math.Round(8 * s);
+                    x = Meter(x, bottom, Nan0(week), alpha, draw, own, group == Group.Gemini ? GeminiEnd : own);
                     return Slot(Percent(week), "88%", x, bottom, alpha, draw);
                 }
 
@@ -2296,7 +2370,7 @@ namespace WinNotch
                     if (Shows(Item.GpuFan))
                     {
                         x = Next(x, ref first);
-                        x = PutText("fan", fontLabel, 140, alpha, x, bottom, -1, draw) + (int)Math.Round(4 * s);
+                        x = PutText("fan", fontLabel, 158, alpha, x, bottom, -1, draw) + (int)Math.Round(4 * s);
                         x = Slot(Percent(sensors.GpuFan), "88%", x, bottom, alpha, draw);
                     }
                     return x;
@@ -2307,7 +2381,7 @@ namespace WinNotch
                     if (Shows(Item.FpsLow))
                     {
                         x = Next(x, ref first);
-                        x = PutText("1% low", fontLabel, 140, alpha, x, bottom, -1, draw) + (int)Math.Round(4 * s);
+                        x = PutText("1% low", fontLabel, 158, alpha, x, bottom, -1, draw) + (int)Math.Round(4 * s);
                         x = Slot(Whole(fpsLow), "888", x, bottom, alpha, draw);
                     }
                     return x;
@@ -2320,8 +2394,9 @@ namespace WinNotch
                 }
 
                 case Group.Date:
-                    // Measured with a long sample so the width doesn't change from day to day.
-                    return Slot(Program.Now.ToString("ddd, MMM d", English), "Wed, Sep 30", x, bottom, alpha, draw, fontDate, 165);
+                    // Set just like the clock it stands in for. Measured with a long sample so the
+                    // width doesn't change from day to day.
+                    return Slot(Program.Now.ToString("ddd MMM d", English), "Wed Nov 30", x, bottom, alpha, draw, fontTime);
 
                 case Group.Media:
                     return DrawMediaGroup(x, bottom, alpha, draw);
@@ -2331,9 +2406,33 @@ namespace WinNotch
             }
         }
 
+        // MARK: Capsules
+        // What's playing and who's at work aren't readings: each sits on a capsule, black tinted
+        // with its own color (the cover's, the agent's), so it stands apart from the row of
+        // numbers and still belongs to the notch.
+
+        const float CapsulePad = 9f, CapsuleInset = 3.5f;
+
+        /// A capsule's fill: near black, with this much of the color in it; lifted, brighter.
+        Color CapsuleColor(Group group, Color tint, float amount)
+        {
+            float up = group == dragGroup ? lift : 0, k = amount + 0.10f * up;
+            int ground = (int)(26 + 14 * up);
+            return Color.FromArgb(255, (int)(ground + (tint.R - ground) * k), (int)(ground + (tint.G - ground) * k), (int)(ground + (tint.B - ground) * k));
+        }
+
+        void DrawCapsule(int left, int right, int bottom, Color fill, float alpha)
+        {
+            float inset = CapsuleInset * scale;
+            var rect = new RectangleF(left, inset, right - left, bottom - 2 * inset);
+            if (rect.Width < 2 || rect.Height < 2) return;
+            using (var brush = new SolidBrush(Dim(fill, alpha)))
+            using (var path = RoundRect(rect, rect.Height / 2)) cg.FillPath(brush, path);
+        }
+
         int Head(string label, int x, int bottom, float alpha, bool draw)
         {
-            return PutText(label, fontLabel, 125, alpha, x, bottom, -1, draw) + (int)Math.Round(8 * scale);
+            return PutText(label, fontLabel, 158, alpha, x, bottom, -1, draw) + (int)Math.Round(8 * scale);
         }
 
         int Next(int x, ref bool first)
@@ -2350,7 +2449,7 @@ namespace WinNotch
             IntPtr font = default(IntPtr), int brightness = 255, string prefix = null)
         {
             if (font == IntPtr.Zero) font = fontValue;
-            if (prefix != null) x = PutText(prefix, fontLabel, 140, alpha, x, bottom, -1, draw) + (int)Math.Round(3 * scale);
+            if (prefix != null) x = PutText(prefix, fontLabel, 158, alpha, x, bottom, -1, draw) + (int)Math.Round(3 * scale);
             PutText(text, font, brightness, alpha, x, bottom, -1, draw);
             return x + Measure(sample, font);
         }
@@ -2360,9 +2459,13 @@ namespace WinNotch
         MeterStyle meterStyle = MeterStyle.Bar;
 
         /// A usage meter, then a little room for the value after it.
-        int Meter(int x, int bottom, double value, float alpha, bool draw)
+        /// With a color of its own (from one to the other, across it), a meter keeps that until
+        /// it's nearly full, then turns red like the rest.
+        int Meter(int x, int bottom, double value, float alpha, bool draw, Color own = default(Color), Color ownEnd = default(Color))
         {
             float s = scale;
+            bool colored = !own.IsEmpty;
+            Color from = colored && value < 0.9 ? own : LevelColor(value), to = colored && value < 0.9 ? ownEnd : from;
             if (meterStyle == MeterStyle.Ring)
             {
                 int d = (int)Math.Round(15 * s);
@@ -2370,11 +2473,12 @@ namespace WinNotch
                 {
                     float stroke = 2.2f * s;
                     var ring = new RectangleF(x + stroke / 2, (bottom - d) / 2f + stroke / 2, d - stroke, d - stroke);
-                    using (var track = new Pen(Gray(44, alpha), stroke))
+                    using (var track = new Pen(colored ? Dim(own, 0.3f * alpha) : Gray(44, alpha), stroke))
                         cg.DrawEllipse(track, ring);
                     if (value > 0.005)
                     {
-                        using (var pen = new Pen(Dim(RingColor(value), alpha), stroke))
+                        using (var brush = new LinearGradientBrush(new RectangleF(x - 1, (bottom - d) / 2f - 1, d + 2, d + 2), Dim(to, alpha), Dim(from, alpha), LinearGradientMode.Vertical))
+                        using (var pen = new Pen(brush, stroke))
                         {
                             pen.StartCap = LineCap.Round;
                             pen.EndCap = LineCap.Round;
@@ -2393,13 +2497,13 @@ namespace WinNotch
                 int mh = Math.Max(2, (int)Math.Round(MeterH * s));
                 int my = (bottom - mh) / 2;
                 float radius = mh / 2f;
-                using (var track = new SolidBrush(Gray(52, alpha)))
+                using (var track = new SolidBrush(colored ? Dim(own, 0.3f * alpha) : Gray(52, alpha)))
                 using (var path = RoundRect(new RectangleF(x, my, mw, mh), radius))
                     cg.FillPath(track, path);
                 float fill = (float)(mw * Math.Max(0, Math.Min(1, value)));
                 if (fill >= 1)
                 {
-                    using (var brush = new SolidBrush(Dim(LevelColor(value), alpha)))
+                    using (var brush = new LinearGradientBrush(new RectangleF(x - 1, my, mw + 2, mh), Dim(from, alpha), Dim(to, alpha), LinearGradientMode.Horizontal))
                     using (var path = RoundRect(new RectangleF(x, my, Math.Max(fill, mh), mh), radius))
                         cg.FillPath(brush, path);
                 }
@@ -2459,6 +2563,11 @@ namespace WinNotch
         /// (or the start, if right-aligned).
         int PutText(string text, IntPtr font, int brightness, float alpha, int x, int bottom, int align, bool draw, int top = 0)
         {
+            return PutText(text, font, Color.FromArgb(brightness, brightness, brightness), alpha, x, bottom, align, draw, top);
+        }
+
+        int PutText(string text, IntPtr font, Color color, float alpha, int x, int bottom, int align, bool draw, int top = 0)
+        {
             int width = Measure(text, font);
             int start = align < 0 ? x : align > 0 ? x - width : x - width / 2;
             Ink(start + width);
@@ -2466,8 +2575,8 @@ namespace WinNotch
             {
                 cg.Flush(FlushIntention.Sync);
                 IntPtr old = Native.SelectObject(contentDc, font);
-                int v = (int)(brightness * alpha);
-                Native.SetTextColor(contentDc, v | v << 8 | v << 16);
+                Color c = Dim(color, alpha);
+                Native.SetTextColor(contentDc, c.R | c.G << 8 | c.B << 16);
                 var rect = new Native.RECT { Left = start, Top = top + rowOffset, Right = start + width + 2, Bottom = bottom + rowOffset };
                 Native.DrawText(contentDc, text, -1, ref rect, 0x20 | 0x4 | 0x800 | 0x100); // SINGLELINE | VCENTER | NOPREFIX | NOCLIP
                 Native.SelectObject(contentDc, old);
@@ -2480,10 +2589,6 @@ namespace WinNotch
         /// the slots: the lifted group's pill fits this, so its padding is even on both sides.
         int inkRight = int.MinValue;
         void Ink(int right) { if (right > inkRight) inkRight = right; }
-
-        /// Rings and bars alike: white, amber from 75%, red from 90%. Color only says something
-        /// when it's rare (a row of always-yellow meters at an everyday 65% was just noise).
-        static Color RingColor(double value) { return LevelColor(value); }
 
         /// Text widths, cached: layout measures the same strings (slot samples, labels) every
         /// frame. Cleared when the fonts change, or if it grows large (changing values).
@@ -2527,7 +2632,8 @@ namespace WinNotch
             return path;
         }
 
-        /// Monochrome meters; color only when it means something.
+        /// Rings and bars alike: white, amber from 75%, red from 90%. Color only says something
+        /// when it's rare (a row of always-yellow meters at an everyday 65% was just noise).
         static Color LevelColor(double value)
         {
             if (value >= 0.9) return Color.FromArgb(255, 69, 58);
@@ -2794,7 +2900,7 @@ namespace WinNotch
             Render();
             float s = scale;
             int w = (int)Math.Ceiling((notchW + (detailWTarget - headerWTarget) * (float)dp) * s);
-            int h = (int)Math.Ceiling((NotchH + DetailHeight * (float)dp) * s + (island.IsEmpty ? 0 : island.Height));
+            int h = (int)Math.Ceiling((OpenH + DetailHeight * (float)dp) * s + (island.IsEmpty ? 0 : island.Height));
             int pad = (int)(ShadowPad * s);
             var area = Rectangle.Intersect(new Rectangle((canvasW - w) / 2 - pad, 0, w + 2 * pad, h + pad),
                 new Rectangle(0, 0, canvasW, canvasH));

@@ -157,7 +157,7 @@ namespace WinNotch
             int room = (int)Math.Round(keepRect.X - 10 * s) - x;
             int titleEnd = PutText("Screenshot", fontValue, 255, a, x, b, -1, true);
             if (titleEnd + (int)Math.Round(8 * s) < x + room)
-                PutText(Fit("Drag it out", fontLabel, x + room - titleEnd - (int)Math.Round(8 * s)), fontLabel, 140, a, titleEnd + (int)Math.Round(8 * s), b, -1, true);
+                PutText(Fit("Drag it out", fontLabel, x + room - titleEnd - (int)Math.Round(8 * s)), fontLabel, 158, a, titleEnd + (int)Math.Round(8 * s), b, -1, true);
 
             // The rest of it: press to drag out, or click to open.
             AddActivityHit(RectangleF.FromLTRB(l, 0, keepRect.X - 4 * s, b), pt => { shotPressing = true; shotPressPoint = Point.Round(pt); });

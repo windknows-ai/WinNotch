@@ -73,7 +73,9 @@ namespace WinNotch
                     int result = RegNotifyChangeKeyValue(key.Handle.DangerousGetHandle(), true, 0x1 | 0x4, changed.SafeWaitHandle.DangerousGetHandle(), true);
                     Report(post);
                     if (result != 0) { Program.Log("privacy: can't watch (" + result + ")"); return; }
-                    WaitHandle.WaitAny(handles);
+                    // An app that crashes never writes that it stopped: while something is in
+                    // use, look again now and then whether it's still there.
+                    while (WaitHandle.WaitAny(handles, !string.IsNullOrEmpty(lastKey) ? 5000 : Timeout.Infinite) == WaitHandle.WaitTimeout) Report(post);
                     // A few values change at once when an app starts or stops: let them land.
                     Thread.Sleep(150);
                 }
@@ -97,7 +99,7 @@ namespace WinNotch
         static List<SensorUse> Scan()
         {
             var uses = new List<SensorUse>();
-            Dictionary<string, List<string>> running = null; // exe name → full paths, read once if needed
+            List<RunningApp> running = null; // read once if needed
             for (int c = 0; c < Capabilities.Length; c++)
             {
                 using (var cap = Registry.CurrentUser.OpenSubKey(Store + "\\" + Capabilities[c]))
@@ -111,26 +113,22 @@ namespace WinNotch
                                 if (np != null)
                                     foreach (string exe in np.GetSubKeyNames())
                                     {
-                                        if (!InUse(np, exe)) continue;
+                                        long since = InUseSince(np, exe);
+                                        if (since == 0) continue;
                                         string path = exe.Replace('#', '\\');
-                                        if (running == null) running = RunningPaths();
-                                        List<string> paths;
-                                        if (!running.TryGetValue(Path.GetFileName(path).ToLowerInvariant(), out paths)) continue;
-                                        if (!paths.Exists(p => p == null || string.Equals(p, path, StringComparison.OrdinalIgnoreCase))) continue;
+                                        if (running == null) running = RunningApps();
+                                        if (!running.Exists(r => r.Is(path) && r.Since(since))) continue;
                                         uses.Add(new SensorUse { Sensor = (Sensor)c, App = ExeName(path), Key = exe });
                                     }
                             continue;
                         }
-                        if (!InUse(cap, name)) continue;
+                        long started = InUseSince(cap, name);
+                        if (started == 0) continue;
                         // A packaged app: "Publisher.AppName_hash". Running if a process lives
                         // in its package's folder under WindowsApps.
                         string family = name.Split('_')[0];
-                        if (running == null) running = RunningPaths();
-                        bool alive = false;
-                        foreach (var list in running.Values)
-                            foreach (string p in list)
-                                if (p != null && p.IndexOf("\\WindowsApps\\" + family + "_", StringComparison.OrdinalIgnoreCase) >= 0) { alive = true; break; }
-                        if (!alive) continue;
+                        if (running == null) running = RunningApps();
+                        if (!running.Exists(r => r.Path != null && r.Path.IndexOf("\\WindowsApps\\" + family + "_", StringComparison.OrdinalIgnoreCase) >= 0 && r.Since(started))) continue;
                         uses.Add(new SensorUse { Sensor = (Sensor)c, App = PackageName(family), Key = name });
                     }
                 }
@@ -138,31 +136,60 @@ namespace WinNotch
             return uses;
         }
 
-        static bool InUse(RegistryKey parent, string name)
+        /// When the app began the use it's still at (a file time), or 0 if it isn't using it.
+        static long InUseSince(RegistryKey parent, string name)
         {
             using (var app = parent.OpenSubKey(name))
             {
-                if (app == null) return false;
+                if (app == null) return 0;
                 object start = app.GetValue("LastUsedTimeStart"), stop = app.GetValue("LastUsedTimeStop");
-                return start is long && (long)start != 0 && stop is long && (long)stop == 0;
+                return start is long && stop is long && (long)stop == 0 ? (long)start : 0;
             }
         }
 
-        /// Every running program's path, by its file name (null where it can't be read).
-        static Dictionary<string, List<string>> RunningPaths()
+        /// A running program: its path (null where it can't be read), file name and start time.
+        sealed class RunningApp
         {
-            var result = new Dictionary<string, List<string>>();
+            public string Path, Name;
+            public long Created;
+
+            public bool Is(string path)
+            {
+                return Path != null ? string.Equals(Path, path, StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(Name, System.IO.Path.GetFileName(path), StringComparison.OrdinalIgnoreCase);
+            }
+
+            /// Whether it was already running then. An app that crashed, or was cut off by a
+            /// shutdown, leaves a record that says "in use" for good; a later run of the same
+            /// program isn't the one that wrote it.
+            public bool Since(long time) { return Created <= time; }
+        }
+
+        static List<RunningApp> RunningApps()
+        {
+            var result = new List<RunningApp>();
             foreach (var process in Process.GetProcesses())
             {
-                string path = null;
-                try { path = ImagePath(process.Id); } catch { }
-                string name = path != null ? Path.GetFileName(path).ToLowerInvariant() : process.ProcessName.ToLowerInvariant() + ".exe";
-                List<string> list;
-                if (!result.TryGetValue(name, out list)) result[name] = list = new List<string>();
-                list.Add(path);
+                var app = new RunningApp();
+                try { app.Path = ImagePath(process.Id); app.Created = CreatedAt(process.Id); } catch { }
+                app.Name = app.Path != null ? Path.GetFileName(app.Path) : process.ProcessName + ".exe";
+                result.Add(app);
                 process.Dispose();
             }
             return result;
+        }
+
+        /// When a process started (a file time), or 0 if that can't be read.
+        static long CreatedAt(int pid)
+        {
+            IntPtr handle = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+            if (handle == IntPtr.Zero) return 0;
+            try
+            {
+                long created, exited, kernel, user;
+                return GetProcessTimes(handle, out created, out exited, out kernel, out user) ? created : 0;
+            }
+            finally { CloseHandle(handle); }
         }
 
         internal static string ImagePath(int pid)
@@ -220,11 +247,15 @@ namespace WinNotch
 
         [DllImport("kernel32.dll")]
         static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("kernel32.dll")]
+        static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
     }
 
     sealed partial class NotchWindow
     {
-        readonly PrivacyWatcher privacy = new PrivacyWatcher();
+        PrivacyWatcher privacy;  // null while it's switched off: then nothing is read at all
+        Action<Action> livePost; // null until the watchers start (and in a script)
         List<SensorUse> sensorUses = new List<SensorUse>();
         bool privacyStarted;
 
@@ -236,10 +267,23 @@ namespace WinNotch
             return sensor == Sensor.Camera ? CameraColor : sensor == Sensor.Microphone ? MicColor : LocationColor;
         }
 
-        void StartPrivacy(Action<Action> post)
+        /// Starts or stops watching, to match the setting.
+        void UpdatePrivacy()
         {
-            privacy.Changed += OnSensorUses;
-            privacy.Start(post);
+            bool on = LiveOn(LiveKind.Privacy);
+            if (livePost == null || on == (privacy != null)) return;
+            if (on)
+            {
+                privacyStarted = false; // what's in use already isn't news
+                privacy = new PrivacyWatcher();
+                privacy.Changed += OnSensorUses;
+                privacy.Start(livePost);
+                return;
+            }
+            privacy.Changed -= OnSensorUses;
+            privacy.Stop();
+            privacy = null;
+            sensorUses = new List<SensorUse>();
         }
 
         void OnSensorUses(List<SensorUse> uses)

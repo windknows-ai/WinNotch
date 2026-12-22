@@ -329,7 +329,7 @@ namespace WinNotch
             if (now == null || !now.HasTrack)
             {
                 PutText(now == null ? "Nothing playing" : now.AppName, fontTitle, 170, alpha, x, (int)Math.Round(top + 30 * s), -1, true, (int)Math.Round(top));
-                PutText("Play something in any app and it shows up here.", fontLabel, 120, alpha, x, (int)Math.Round(top + 52 * s), -1, true, (int)Math.Round(top + 30 * s));
+                PutText("Play something in any app and it shows up here.", fontLabel, 150, alpha, x, (int)Math.Round(top + 52 * s), -1, true, (int)Math.Round(top + 30 * s));
                 return;
             }
 
@@ -340,7 +340,7 @@ namespace WinNotch
             PutText(Fit(now.Artist, fontBody, room), fontBody, 205, alpha, x, y + (int)Math.Round(19 * s), -1, true, y);
             y += (int)Math.Round(19 * s);
             if (now.Album.Length > 0 && now.Album != now.Title)
-                PutText(Fit(now.Album, fontLabel, room), fontLabel, 125, alpha, x, y + (int)Math.Round(16 * s), -1, true, y);
+                PutText(Fit(now.Album, fontLabel, room), fontLabel, 158, alpha, x, y + (int)Math.Round(16 * s), -1, true, y);
 
             // Progress: a thin bar, elapsed below left, remaining below right.
             float barY = top + 72 * s, barH = Math.Max(3, (float)Math.Round(4 * s));
@@ -358,8 +358,8 @@ namespace WinNotch
             {
                 int timesTop = (int)Math.Round(barY + barH + 4 * s), timesBottom = timesTop + (int)Math.Round(15 * s);
                 var position = TimeSpan.FromSeconds(fraction * duration.TotalSeconds);
-                PutText(Clock(position), fontSmall, 135, alpha, x, timesBottom, -1, true, timesTop);
-                PutText("-" + Clock(duration - position), fontSmall, 135, alpha, end, timesBottom, 1, true, timesTop);
+                PutText(Clock(position), fontSmall, 158, alpha, x, timesBottom, -1, true, timesTop);
+                PutText("-" + Clock(duration - position), fontSmall, 158, alpha, end, timesBottom, 1, true, timesTop);
             }
             // Draggable whenever there's a length: some players (QQ Music) say they can't seek and
             // then do. One that really can't just keeps playing where it was.
@@ -396,7 +396,7 @@ namespace WinNotch
             {
                 if (lyricsOn)
                     using (var disc = new SolidBrush(Gray(44, alpha))) cg.FillEllipse(disc, lx, ly, lb, lb);
-                PutColored(IconLyrics, iconFont, lyricsOn ? Color.FromArgb(240, 240, 240) : Color.FromArgb(120, 120, 120), alpha,
+                PutColored(IconLyrics, iconFont, lyricsOn ? Color.FromArgb(240, 240, 240) : Color.FromArgb(145, 145, 145), alpha,
                     (int)Math.Round(lx + lb / 2), (int)Math.Round(ly + lb / 2 + 8 * s), 0, (int)Math.Round(ly + lb / 2 - 8 * s));
                 AddHit(new RectangleF(lx - 4 * s, ly - 4 * s, lb + 8 * s, lb + 8 * s), pt => SetLyrics(!lyricsOn), "lyrics");
             }
@@ -427,7 +427,7 @@ namespace WinNotch
             if (!hasTrack)
             {
                 PutText(Fit(now == null ? "Nothing playing" : now.AppName, fontBody, room), fontBody, 170, alpha, x, titleBottom, -1, true, titleTop);
-                PutText(Fit("Click for the music view", fontLabel, room), fontLabel, 110, alpha, x, lineBottom, -1, true, titleBottom);
+                PutText(Fit("Click for the music view", fontLabel, room), fontLabel, 150, alpha, x, lineBottom, -1, true, titleBottom);
             }
             else
             {

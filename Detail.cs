@@ -459,8 +459,8 @@ namespace WinNotch
             PutText(title, fontLabel, 175, alpha, x, titleBottom, -1, true, titleTop);
             PutText(value, fontTime, 255, alpha, xr, titleBottom, 1, true, titleTop);
             // The range on the right of the second line, the details left of it.
-            int rangeLeft = PutText(RangeName(chartRange), fontSmall, 95, alpha, xr, subBottom, 1, true, titleBottom);
-            if (detail != null) PutText(Fit(detail, fontLabel, rangeLeft - x - (int)Math.Round(8 * s)), fontLabel, 125, alpha, x, subBottom, -1, true, titleBottom);
+            int rangeLeft = PutText(RangeName(chartRange), fontSmall, 145, alpha, xr, subBottom, 1, true, titleBottom);
+            if (detail != null) PutText(Fit(detail, fontLabel, rangeLeft - x - (int)Math.Round(8 * s)), fontLabel, 158, alpha, x, subBottom, -1, true, titleBottom);
 
             // The process list takes the bottom of the card; the chart the rest.
             float listH = group == Group.Cpu || group == Group.Ram || group == Group.Gpu ? ProcessMonitor.Shown * 15 * s + 6 * s : 0;
@@ -495,7 +495,7 @@ namespace WinNotch
             float s = scale, row = 15 * s;
             if (tops == null || tops.Length == 0)
             {
-                PutText(tops == null ? "Reading processes\u2026" : "Nothing busy", fontSmall, 95, alpha, (int)Math.Round(area.X),
+                PutText(tops == null ? "Reading processes\u2026" : "Nothing busy", fontSmall, 145, alpha, (int)Math.Round(area.X),
                     (int)Math.Round(area.Y + row - 2 * s), -1, true, (int)Math.Round(area.Y));
                 return;
             }
@@ -549,9 +549,9 @@ namespace WinNotch
             DrawHalf(upper, down, Math.Max(100 * 1024, downPeak * 1.15f), CpuColor, alpha, false);
             DrawHalf(lower, up, Math.Max(100 * 1024, upPeak * 1.15f), UpColor, alpha, true);
             if (downPeak > 0)
-                PutText("peak \u2193 " + Rate(downPeak), fontSmall, 120, alpha, (int)Math.Round(r.X + 4 * s), (int)Math.Round(r.Y + 14 * s), -1, true, (int)Math.Round(r.Y));
+                PutText("peak \u2193 " + Rate(downPeak), fontSmall, 150, alpha, (int)Math.Round(r.X + 4 * s), (int)Math.Round(r.Y + 14 * s), -1, true, (int)Math.Round(r.Y));
             if (upPeak > 0)
-                PutText("peak \u2191 " + Rate(upPeak), fontSmall, 120, alpha, (int)Math.Round(r.X + 4 * s), (int)Math.Round(mid + 14 * s), -1, true, (int)Math.Round(mid));
+                PutText("peak \u2191 " + Rate(upPeak), fontSmall, 150, alpha, (int)Math.Round(r.X + 4 * s), (int)Math.Round(mid + 14 * s), -1, true, (int)Math.Round(mid));
         }
 
         /// Each half of the network chart reaches this much (bytes a second).
@@ -564,11 +564,11 @@ namespace WinNotch
             float s = scale;
             int right = (int)Math.Round(r.X - 6 * s), h = (int)Math.Round(12 * s);
             int top = (int)Math.Round(r.Y), bottom = (int)Math.Round(r.Bottom);
-            PutText(marks[0], fontSmall, 95, alpha, right, top + h, 1, true, top);
-            PutText(marks[2], fontSmall, 95, alpha, right, bottom, 1, true, bottom - h);
+            PutText(marks[0], fontSmall, 145, alpha, right, top + h, 1, true, top);
+            PutText(marks[2], fontSmall, 145, alpha, right, bottom, 1, true, bottom - h);
             if (r.Height < 3 * h) return; // no room for the middle
             int mid = (int)Math.Round(r.Y + r.Height / 2);
-            PutText(marks[1], fontSmall, 95, alpha, right, mid + h / 2, 1, true, mid - h / 2);
+            PutText(marks[1], fontSmall, 145, alpha, right, mid + h / 2, 1, true, mid - h / 2);
         }
 
         /// One half of the network chart: the line from the axis (up, or down when flipped), a

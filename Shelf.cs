@@ -245,7 +245,7 @@ namespace WinNotch
                 {
                     int cy = (int)Math.Round(area.Y + area.Height / 2);
                     PutText(fileDragOver ? "Drop to keep them here" : "Drop files here", fontBody, 210, alpha, (int)Math.Round(area.X + area.Width / 2), cy, 0, true, cy - (int)Math.Round(20 * s));
-                    PutText("Drag them out again to use them anywhere", fontSmall, 120, alpha, (int)Math.Round(area.X + area.Width / 2), cy + (int)Math.Round(18 * s), 0, true, cy);
+                    PutText("Drag them out again to use them anywhere", fontSmall, 150, alpha, (int)Math.Round(area.X + area.Width / 2), cy + (int)Math.Round(18 * s), 0, true, cy);
                     return;
                 }
             }
@@ -295,7 +295,7 @@ namespace WinNotch
                 int textW = (int)rect.Width - (int)Math.Round(8 * s), mid = (int)Math.Round(rect.X + rect.Width / 2);
                 int nameTop = (int)Math.Round(iconY + icon + 3 * s), nameBottom = nameTop + (int)Math.Round(15 * s);
                 PutText(Fit(ShelfName(path), fontSmall, textW), fontSmall, 215, tileAlpha, mid, nameBottom, 0, true, nameTop);
-                PutText(Fit(ShelfKind(path), fontSmall, textW), fontSmall, 115, tileAlpha, mid, nameBottom + (int)Math.Round(14 * s), 0, true, nameBottom);
+                PutText(Fit(ShelfKind(path), fontSmall, textW), fontSmall, 150, tileAlpha, mid, nameBottom + (int)Math.Round(14 * s), 0, true, nameBottom);
                 int index = i;
                 AddHit(rect, pt => { shelfPress = index; shelfPressPoint = Point.Round(pt); }, "tile");
 
@@ -315,11 +315,11 @@ namespace WinNotch
                 x += tile;
             }
             if (first > 0)
-                PutText("+" + first, fontSmall, 130, alpha, (int)Math.Round(tilesRight), (int)Math.Round(top + 14 * s), 1, true, (int)Math.Round(top));
+                PutText("+" + first, fontSmall, 158, alpha, (int)Math.Round(tilesRight), (int)Math.Round(top + 14 * s), 1, true, (int)Math.Round(top));
 
             // How many, and Clear as a quiet text button under it.
             int sideX = (int)Math.Round(right - 10 * s), midY = (int)Math.Round(area.Y + area.Height / 2);
-            PutText(count, fontSmall, 115, alpha, sideX, midY - (int)Math.Round(4 * s), 1, true, midY - (int)Math.Round(20 * s));
+            PutText(count, fontSmall, 150, alpha, sideX, midY - (int)Math.Round(4 * s), 1, true, midY - (int)Math.Round(20 * s));
             int clearW = Measure("Clear", fontSmall) + (int)Math.Round(20 * s);
             var clear = new RectangleF(sideX - clearW, midY + 2 * s, clearW, 22 * s);
             using (var pen = new Pen(Gray(60, alpha), 1f * s))

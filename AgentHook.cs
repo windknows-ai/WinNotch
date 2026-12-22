@@ -462,7 +462,7 @@ namespace WinNotch
                     var rect = new RectangleF(r - 2 * s - w, (b - 20 * s) / 2f, w, 20 * s);
                     using (var fill = new SolidBrush(Dim(ClaudeColor, a * 0.9f)))
                     using (var round = RoundRect(rect, 10 * s)) cg.FillPath(fill, round);
-                    PutText(button, fontSmall, 255, a, (int)Math.Round(rect.X + rect.Width / 2), (int)Math.Round(rect.Bottom), 0, true, (int)Math.Round(rect.Y));
+                    PutText(button, fontSmall, Color.FromArgb(38, 16, 8), a, (int)Math.Round(rect.X + rect.Width / 2), (int)Math.Round(rect.Bottom), 0, true, (int)Math.Round(rect.Y));
                     AddActivityHit(RectangleF.Inflate(rect, 4 * s, 6 * s), pt => TurnOnAgentHook());
                     PutText(Fit(title, fontValue, (int)Math.Round(rect.X - 10 * s) - x), fontValue, 255, a, x, b, -1, true);
                 },

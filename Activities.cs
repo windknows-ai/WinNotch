@@ -232,7 +232,7 @@ namespace WinNotch
                     int width = Measure(title, fontValue) + (detail != null ? (int)gap + Measure(detail, fontLabel) : 0);
                     int x = (left + right - width) / 2;
                     x = PutText(title, fontValue, 255, alpha, x, bottom, -1, true);
-                    if (detail != null) PutText(detail, fontLabel, 150, alpha, x + (int)gap, bottom, -1, true);
+                    if (detail != null) PutText(detail, fontLabel, 165, alpha, x + (int)gap, bottom, -1, true);
                 },
             });
         }

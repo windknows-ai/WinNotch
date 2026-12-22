@@ -169,8 +169,13 @@ namespace WinNotch
         {
             float s = scale;
             var now = NowPlaying;
-            int start = x;
-            int cover = (int)Math.Round(20 * s);
+            // On a capsule in the cover's color: fuller while it plays, nearly grey when paused.
+            bool track = now != null && now.HasTrack;
+            var capsule = CapsuleColor(Group.Media, track ? now.Accent : Color.FromArgb(120, 120, 120), track && now.Playing ? 0.22f : track ? 0.12f : 0.06f);
+            int pad = (int)Math.Round(CapsulePad * s);
+            if (draw) DrawCapsule(x, DrawMediaGroup(x, bottom, alpha, false), bottom, capsule, alpha);
+            x += (int)Math.Round(7 * s);
+            int cover = (int)Math.Round(18 * s);
             if (draw) DrawCover(now, x, (bottom - cover) / 2f, cover, 5f * s, alpha);
             x += cover + (int)Math.Round(8 * s);
 
@@ -184,7 +189,7 @@ namespace WinNotch
                 bool idle = now == null || !now.HasTrack;
                 // (A short click on the cover or title opens the music view: see OnRelease. It
                 // isn't taken on press, so a long press can still drag the item.)
-                DrawScrolling(title, idle ? fontLabel : fontValue, idle ? 140 : 245, alpha, x, slot, bottom);
+                DrawScrolling(title, idle ? fontLabel : fontValue, idle ? 150 : 250, alpha, x, slot, bottom, Dim(capsule, alpha));
             }
             else Ink(x + Math.Min(slot, Measure(title, fontValue)));
             x += slot + (int)Math.Round(6 * s);
@@ -201,7 +206,7 @@ namespace WinNotch
                 {
                     // Filled shapes like the music view's, a little smaller for skip than play.
                     float size = (i == 1 ? 10.5f : 8.5f) * s;
-                    DrawTransport(kinds[i], center, bottom / 2f, size, enabled ? Dim(Color.FromArgb(232, 232, 232), alpha) : Gray(80, alpha));
+                    DrawTransport(kinds[i], center, bottom / 2f, size, enabled ? Dim(Color.FromArgb(232, 232, 232), alpha) : Gray(95, alpha));
                     if (enabled)
                     {
                         int which = i;
@@ -221,8 +226,8 @@ namespace WinNotch
 
             int barsW = (int)Math.Round(17 * s);
             if (draw) DrawLevels(x, bottom, barsW, (int)Math.Round(14 * s), now != null ? now.Accent : Color.White, alpha, now != null && now.Playing);
-            Ink(x + barsW);
-            return x + barsW;
+            Ink(x + barsW + pad);
+            return x + barsW + pad;
         }
 
         void AddHeaderHit(RectangleF rect, Action<PointF> action)
@@ -244,8 +249,8 @@ namespace WinNotch
         }
 
         /// Text in a fixed slot; if it's too long it scrolls (after a pause at the start), with
-        /// soft edges where it's cut off.
-        void DrawScrolling(string text, IntPtr font, int brightness, float alpha, int x, int slot, int bottom)
+        /// soft edges where it's cut off (into the color behind it).
+        void DrawScrolling(string text, IntPtr font, int brightness, float alpha, int x, int slot, int bottom, Color background)
         {
             float s = scale;
             if (text != marqueeText) { marqueeText = text; marqueeStart = Now; }
@@ -266,14 +271,13 @@ namespace WinNotch
             if (offset > 0) PutText(text, font, brightness, alpha, x - offset + width + gap, bottom, -1, true);
             Native.SelectClipRgn(contentDc, IntPtr.Zero);
 
-            // Fade the cut edges into the background.
-            int fade = (int)Math.Round(14 * s);
-            var background = NotchBackground();
+            // Fade the cut edges into the background (within the capsule's height).
+            int fade = (int)Math.Round(14 * s), top = (int)Math.Ceiling(CapsuleInset * s) + 1, height = bottom - 2 * top;
             using (var right = new LinearGradientBrush(new Rectangle(x + slot - fade, 0, fade + 1, bottom), Color.FromArgb(0, background), background, LinearGradientMode.Horizontal))
-                cg.FillRectangle(right, x + slot - fade, 0, fade, bottom);
+                cg.FillRectangle(right, x + slot - fade, top, fade, height);
             if (offset > 0)
                 using (var left = new LinearGradientBrush(new Rectangle(x - 1, 0, fade + 1, bottom), background, Color.FromArgb(0, background), LinearGradientMode.Horizontal))
-                    cg.FillRectangle(left, x, 0, fade, bottom);
+                    cg.FillRectangle(left, x, top, fade, height);
         }
 
         void DrawLevels(float x, float bottom, float width, float height, Color color, float alpha, bool playing, float top = 0)
@@ -366,7 +370,9 @@ namespace WinNotch
             songShownArtist = artist;
             songShownArt = source.Art;
 
-            var popup = new Activity { Key = "song", Priority = 1, Duration = 3.4, Realtime = true, AnimateFor = 0.7, Width = 340 };
+            // Room for the title and the artist, up to a point (the rest is the cover, the bars and the ends).
+            float words = (Measure(title, fontValue) + (artist.Length > 0 ? Measure(artist, fontLabel) : 0)) / s;
+            var popup = new Activity { Key = "song", Priority = 1, Duration = 3.4, Realtime = true, AnimateFor = 0.7, Width = Math.Max(300, Math.Min(480, words + 136)) };
             popup.Draw = (l, r, b, a) =>
             {
                 // The live session if it's still the same track (its cover may arrive late).
@@ -401,7 +407,9 @@ namespace WinNotch
             int textX = l + coverSize + (int)Math.Round(12 * s);
             int barsW = (int)Math.Round(17 * s);
             int barsX = r - barsW - (int)Math.Round(4 * s);
-            int room = barsX - (int)Math.Round(12 * s) - textX;
+            int whole = barsX - (int)Math.Round(12 * s) - textX;
+            // A long title leaves some of it to the artist: who it is matters as much.
+            int room = now.Artist.Length == 0 ? whole : whole - (int)Math.Round(8 * s) - Math.Min(Measure(now.Artist, fontLabel), whole * 2 / 5);
 
             // Text: the new track rises into place (title first, then the artist); a previous one
             // rises out above it.
@@ -423,7 +431,7 @@ namespace WinNotch
             {
                 cg.Flush(FlushIntention.Sync);
                 Native.IntersectClipRect(contentDc, textX, rowOffset, barsX - (int)Math.Round(6 * s), b + rowOffset);
-                PutText(Fit(now.Artist, fontLabel, artistRoom), fontLabel, 150, a * in2, titleEnd + (int)Math.Round(8 * s), b + (int)Math.Round(rise * (1 - in2)), -1, true, (int)Math.Round(rise * (1 - in2)));
+                PutText(Fit(now.Artist, fontLabel, artistRoom), fontLabel, 165, a * in2, titleEnd + (int)Math.Round(8 * s), b + (int)Math.Round(rise * (1 - in2)), -1, true, (int)Math.Round(rise * (1 - in2)));
                 Native.SelectClipRgn(contentDc, IntPtr.Zero);
             }
 

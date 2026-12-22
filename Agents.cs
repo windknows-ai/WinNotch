@@ -673,7 +673,8 @@ namespace WinNotch
         readonly AgentWatcher agents = new AgentWatcher();
         System.Windows.Forms.Timer agentSpin;
 
-        static readonly Color ClaudeColor = Color.FromArgb(217, 119, 87), CodexColor = Color.FromArgb(230, 230, 230);
+        static readonly Color ClaudeColor = Color.FromArgb(240, 132, 84), CodexColor = Color.FromArgb(82, 150, 255),
+            GeminiColor = Color.FromArgb(172, 142, 255), GeminiEnd = Color.FromArgb(240, 128, 186); // its star's violet to rose
 
         static Color AgentColor(string app) { return app == "Codex" ? CodexColor : ClaudeColor; }
 
@@ -737,7 +738,7 @@ namespace WinNotch
                 Draw = (l, r, b, a) =>
                 {
                     int x = AgentMark(l + (int)Math.Round(4 * s), b, a, color, tint != Color.Empty ? AgentState.Waiting : AgentState.Done) + (int)Math.Round(10 * s);
-                    int statusLeft = PutColored(Fit(detail ?? "", fontLabel, (r - x) / 2), fontLabel, Color.FromArgb(150, 150, 150), a, r - (int)Math.Round(4 * s), b, 1);
+                    int statusLeft = PutColored(Fit(detail ?? "", fontLabel, (r - x) / 2), fontLabel, tint != Color.Empty ? Color.FromArgb(230, 230, 230) : Color.FromArgb(165, 165, 165), a, r - (int)Math.Round(4 * s), b, 1);
                     PutText(Fit(title, fontValue, statusLeft - x - (int)Math.Round(10 * s)), fontValue, 255, a, x, b, -1, true);
                 },
             });
@@ -770,7 +771,7 @@ namespace WinNotch
             int d = (int)Math.Round(14 * s);
             float stroke = 2.2f * s;
             var ring = new RectangleF(x + stroke / 2, middle - d / 2f + stroke / 2, d - stroke, d - stroke);
-            using (var track = new Pen(Gray(44, alpha), stroke)) cg.DrawEllipse(track, ring);
+            using (var track = new Pen(Color.FromArgb((int)(44 * alpha), 255, 255, 255), stroke)) cg.DrawEllipse(track, ring);
             using (var pen = new Pen(Dim(state == AgentState.Waiting ? Amber : color, alpha), stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
                 if (state == AgentState.Working)
@@ -793,17 +794,23 @@ namespace WinNotch
             var busy = agents.Busy();
             if (busy.Count == 0) return x;
             var first = busy[0];
-            int start = x;
+            // On a capsule in its own color, a stronger one while it waits for you.
+            bool waits = first.State == AgentState.Waiting;
+            int pad = (int)Math.Round(CapsulePad * s);
+            if (draw) DrawCapsule(x, DrawAgentGroup(x, bottom, alpha, false), bottom,
+                CapsuleColor(Group.Agent, waits ? Amber : AgentColor(first.App), waits ? 0.30f : 0.20f), alpha);
+            x += pad;
             if (draw) AgentMark(x, bottom, alpha, AgentColor(first.App), first.State);
             x += (int)Math.Round(14 * s) + (int)Math.Round(7 * s);
-            x = PutText(first.App, fontValue, 235, alpha, x, bottom, -1, draw);
+            x = PutText(first.App, fontValue, 250, alpha, x, bottom, -1, draw);
             string detail = first.State == AgentState.Waiting ? "needs you" : first.Project;
             if (busy.Count > 1) detail = (detail.Length > 0 ? detail + " " : "") + "+" + (busy.Count - 1);
             if (detail.Length > 0)
-                x = PutText(Fit(detail, fontLabel, (int)Math.Round(120 * s)), fontLabel, 140, alpha, x + (int)Math.Round(6 * s), bottom, -1, draw);
+                x = PutText(Fit(detail, fontLabel, (int)Math.Round(120 * s)), fontLabel, 185, alpha, x + (int)Math.Round(6 * s), bottom, -1, draw);
+            Ink(x + pad);
             // A click opens the page with each of them, like the Media item opens the music: on
             // release (OnRelease), so a long press can still pick the group up and move it.
-            return x;
+            return x + pad;
         }
 
         // MARK: The page
@@ -892,7 +899,7 @@ namespace WinNotch
             var now = DateTime.UtcNow;
             if (rows.Count == 0)
             {
-                PutText("Nothing at work", fontSmall, 115, alpha, (int)Math.Round((left + right) / 2), (int)Math.Round(top + AgentRowH * s - 8 * s), 0, true, (int)Math.Round(top));
+                PutText("Nothing at work", fontSmall, 150, alpha, (int)Math.Round((left + right) / 2), (int)Math.Round(top + AgentRowH * s - 8 * s), 0, true, (int)Math.Round(top));
                 return;
             }
             // More than fit: the wheel scrolls, and a thin bar at the right edge says where.
@@ -920,11 +927,11 @@ namespace WinNotch
                 // The first line: the project and the app; at the right, how long.
                 int line1Top = (int)Math.Round(y + 5 * s), line1 = (int)Math.Round(y + 25 * s);
                 string age = done ? Age(now - row.Since) + " ago" : Age(now - (row.TurnStart ?? row.Since));
-                int ageLeft = PutText(age, fontSmall, 130, rowAlpha, (int)Math.Round(right), line1, 1, true, line1Top);
+                int ageLeft = PutText(age, fontSmall, 158, rowAlpha, (int)Math.Round(right), line1, 1, true, line1Top);
                 string project = row.Project.Length > 0 ? row.Project : row.App;
                 int end = PutText(Fit(project, fontValue, (ageLeft - textX) * 2 / 3), fontValue, 240, rowAlpha, textX, line1, -1, true, line1Top);
                 if (row.Project.Length > 0)
-                    PutText(Fit(row.App, fontSmall, ageLeft - end - (int)Math.Round(16 * s)), fontSmall, 125, rowAlpha, end + (int)Math.Round(7 * s), line1, -1, true, line1Top);
+                    PutText(Fit(row.App, fontSmall, ageLeft - end - (int)Math.Round(16 * s)), fontSmall, 158, rowAlpha, end + (int)Math.Round(7 * s), line1, -1, true, line1Top);
 
                 // The second: what it's doing, then what it was asked.
                 int line2Top = (int)Math.Round(y + 23 * s), line2 = (int)Math.Round(y + 41 * s);
@@ -936,7 +943,7 @@ namespace WinNotch
                 int room = (int)Math.Round(right) - textX;
                 int statusEnd = PutColored(Fit(status, fontLabel, row.Task != null ? room * 11 / 20 : room), fontLabel, color, rowAlpha, textX, line2, -1, line2Top);
                 if (row.Task != null && statusEnd + (int)Math.Round(40 * s) < right)
-                    PutText(Fit("“" + row.Task + "”", fontLabel, (int)Math.Round(right) - statusEnd - (int)Math.Round(10 * s)), fontLabel, 115, rowAlpha,
+                    PutText(Fit("“" + row.Task + "”", fontLabel, (int)Math.Round(right) - statusEnd - (int)Math.Round(10 * s)), fontLabel, 150, rowAlpha,
                         statusEnd + (int)Math.Round(10 * s), line2, -1, true, line2Top);
             }
         }

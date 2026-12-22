@@ -69,7 +69,7 @@ namespace WinNotch
             bool held = AlwaysOpen || PageHeld;
             // In the slot past the content, nearer the notch's edge than the last item.
             int cx = (int)Math.Round(edge - (NotchTop + 12) * s);
-            PutColored(held ? "\uE840" : "\uE718", pinFont, held ? Color.FromArgb(235, 235, 235) : Color.FromArgb(120, 120, 120), alpha, cx, bottom, 0);
+            PutColored(held ? "\uE840" : "\uE718", pinFont, held ? Color.FromArgb(235, 235, 235) : Color.FromArgb(145, 145, 145), alpha, cx, bottom, 0);
             int reach = (int)Math.Round(12 * s);
             pinRect = new Rectangle(cx - reach, 0, 2 * reach, bottom);
             AddHeaderHit(pinRect, pt => TogglePin());
