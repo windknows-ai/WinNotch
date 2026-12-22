@@ -696,7 +696,7 @@ namespace WinNotch
             agentSpin.Tick += delegate
             {
                 if (!AgentsBusy) { agentSpin.Stop(); return; }
-                if (target > 0.5 && p > 0.9 && activityMix < 0.5f) Render();
+                if (target > 0.5 && p > 0.9 && activityMix < 0.5f) { if (AgentsOpen) Render(); else RedrawSoon(); }
             };
         }
 

@@ -14,7 +14,6 @@ namespace WinNotch
     {
         static readonly Color Back = DarkUI.Back;
         static readonly Color Side = Color.FromArgb(24, 24, 24);
-        static readonly Color Field = DarkUI.Field;
         static readonly Color Muted = DarkUI.Muted;
         static readonly Color Accent = DarkUI.Accent;
         /// Where a row's field starts, and how wide it is.
@@ -89,10 +88,43 @@ namespace WinNotch
             Reload();
         }
 
+        /// Closed, it's only hidden: it opens at once the next time.
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            if (e.CloseReason != CloseReason.UserClosing) return;
+            e.Cancel = true;
+            ActiveControl = null; // what was typed is kept, a shortcut being recorded isn't
+            Hide();
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             if (recording) notch.PauseShortcuts(false);
             base.OnFormClosed(e);
+        }
+
+        internal const int PageCount = 5;
+
+        /// Makes a page's controls (Windows' part of them) ahead of the window being shown.
+        internal void MakeReady(int index)
+        {
+            var handle = Handle;
+            foreach (Control control in Controls)
+                if (index-- == 0 || control.Dock == DockStyle.Left) MakeHandles(control);
+        }
+
+        static void MakeHandles(Control control)
+        {
+            var handle = control.Handle;
+            foreach (Control child in control.Controls) MakeHandles(child);
+        }
+
+        internal void CenterOn(Screen on)
+        {
+            StartPosition = FormStartPosition.Manual;
+            var area = on.WorkingArea;
+            Location = new Point(area.X + Math.Max(0, (area.Width - Width) / 2), area.Y + Math.Max(0, (area.Height - Height) / 2));
         }
 
         // MARK: Structure
@@ -131,6 +163,7 @@ namespace WinNotch
             if (!pages.ContainsKey(key)) key = "general";
             foreach (var pair in pages) pair.Value.Visible = pair.Key == key;
             foreach (var pair in tabs) pair.Value.BackColor = pair.Key == key ? Color.FromArgb(52, 52, 52) : Side;
+            ActiveControl = tabs[key]; // or the focus frame sits on another page's tab
         }
 
         // MARK: General
@@ -205,17 +238,13 @@ namespace WinNotch
         void ShortcutRow(Panel page, string label, int which, ref int y)
         {
             Label(page, label, S(24), y + S(4));
-            var box = new TextBox
-            {
-                Bounds = new Rectangle(S(FieldX), y, S(196), S(28)),
-                ReadOnly = true,
-                BackColor = Field,
-                ForeColor = Color.White,
-                BorderStyle = BorderStyle.FixedSingle,
-                TextAlign = HorizontalAlignment.Center,
-                Cursor = Cursors.Hand,
-                ShortcutsEnabled = false,
-            };
+            var field = new DarkField(s) { Bounds = new Rectangle(S(FieldX), y, S(196), S(28)), Cursor = Cursors.Hand };
+            var box = field.Box;
+            box.AccessibleName = label;
+            box.ReadOnly = true;
+            box.TextAlign = HorizontalAlignment.Center;
+            box.Cursor = Cursors.Hand;
+            box.ShortcutsEnabled = false;
             box.Enter += delegate
             {
                 recording = true;
@@ -233,9 +262,9 @@ namespace WinNotch
                 ShowShortcuts();
             };
             box.KeyDown += (sender, e) => OnShortcutKey(which, e);
-            page.Controls.Add(box);
+            page.Controls.Add(field);
             shortcutBoxes[which] = box;
-            var reset = FlatButton(page, "Reset", new Rectangle(S(FieldX + 206), y - S(1), S(80), S(28)));
+            var reset = FlatButton(page, "Reset", new Rectangle(S(FieldX + 206), y, S(80), S(28)));
             reset.Click += delegate
             {
                 recording = false;
@@ -406,66 +435,72 @@ namespace WinNotch
 
         ComboBox phoneServiceBox;
         TextBox phoneServerBox, phoneTargetBox, phoneTokenBox, phoneSkipBox;
-        Label phoneServerLabel, phoneTargetLabel, phoneTokenLabel, phoneSkipLabel, phoneServiceNote, phoneStatus;
+        Label phoneServerLabel, phoneTargetLabel, phoneTokenLabel, phoneSkipLabel, phoneSkipNote, phoneServiceNote, phoneStatus, phonePrivacy;
         CheckBox phoneAwayBox, phoneDetailsBox;
-        Button phoneTestButton;
+        Button phoneTestButton, phoneCopyButton;
+        Timer phoneCheck;
+        int phoneTop, phoneTest;
 
         void BuildPhone(Panel page)
         {
             int y = Heading(page, "Phone", S(22));
-            var intro = Label(page, "Passes the notifications Windows shows at the bottom right on to your phone. Nothing is sent until you pick a service.", S(24), y);
+            var intro = Label(page, "Passes Windows' notifications on to your phone. Nothing is sent until you pick a service.", S(24), y);
             intro.ForeColor = Muted;
-            y += intro.Height + S(16);
+            y += intro.Height + S(14);
 
             phoneServiceBox = Combo(page, "Service", ref y);
-            phoneServiceBox.Items.AddRange(new object[] { "Off", "ntfy  (Android, iPhone)", "Bark  (iPhone)", "Webhook" });
+            phoneServiceBox.Items.AddRange(new object[] { "Off", "ntfy (Android, iPhone)", "Bark (iPhone)", "Webhook" });
             phoneServiceBox.SelectedIndexChanged += delegate
             {
                 if (loading) return;
                 var picked = (PhoneService)phoneServiceBox.SelectedIndex;
                 Settings.Set("phoneService", picked.ToString().ToLowerInvariant());
                 PhoneRelay.Reload();
-                UpdatePhoneFields();
+                phoneTest++; // a test still on its way was for the other service
+                phoneTestButton.Enabled = true;
+                loading = true;
+                try { LoadPhoneFields(); }
+                finally { loading = false; }
                 // A topic nobody will guess, ready to type into the phone (saved as it's set).
-                if (picked == PhoneService.Ntfy && phoneTargetBox.Text.Trim().Length == 0) phoneTargetBox.Text = PhoneRelay.RandomTopic();
+                if (picked == PhoneService.Ntfy && phoneTargetBox.Text.Length == 0) phoneTargetBox.Text = PhoneRelay.RandomTopic();
+                PhoneStatus("", Muted);
+                phoneCheck.Start();
             };
-            // How to set up the picked service, step by step.
-            phoneServiceNote = Label(page, "", S(24), y - S(6));
-            phoneServiceNote.ForeColor = Muted;
-            y += S(66);
+            phoneTop = y; // the rest is placed by LayoutPhone, for the service picked
 
-            phoneServerLabel = Label(page, "Server", S(24), y + S(3));
-            phoneServerBox = TextField(page, y, "phoneServer", false);
-            y += S(38);
-            phoneTargetLabel = Label(page, "Topic", S(24), y + S(3));
-            phoneTargetBox = TextField(page, y, "phoneTarget", false);
-            y += S(38);
-            phoneTokenLabel = Label(page, "Token", S(24), y + S(3));
-            phoneTokenBox = TextField(page, y, "phoneToken", true);
-            y += S(42);
+            phoneServiceNote = Label(page, "", S(24), y);
+            phoneServiceNote.ForeColor = Muted;
+            phoneServerLabel = Label(page, "Server", S(24), y);
+            phoneServerBox = TextField(page, "Server", "Server", false);
+            phoneTargetLabel = Label(page, "Topic", S(24), y);
+            phoneTargetBox = TextField(page, "Topic", "Target", false);
+            phoneCopyButton = FlatButton(page, "Copy", new Rectangle(S(FieldX + FieldW - 54), y, S(54), S(28)));
+            phoneCopyButton.Click += delegate
+            {
+                if (phoneTargetBox.Text.Trim().Length == 0) return;
+                try { Clipboard.SetText(phoneTargetBox.Text.Trim()); PhoneStatus("Topic copied.", Muted); }
+                catch (System.Runtime.InteropServices.ExternalException) { PhoneStatus("Another app is using the clipboard. Try again.", PhoneBad); }
+            };
+            phoneTokenLabel = Label(page, "Token", S(24), y);
+            phoneTokenBox = TextField(page, "Token", "Token", true);
 
             phoneAwayBox = Check(page, "Only while I'm away (locked, or idle for 5 min)", S(24), y);
             phoneAwayBox.CheckedChanged += delegate { if (!loading) { Settings.Set("phoneOnlyAway", phoneAwayBox.Checked ? "1" : "0"); PhoneRelay.Reload(); } };
-            y += S(28);
             phoneDetailsBox = Check(page, "Include the text, not just the app and title", S(24), y);
             phoneDetailsBox.CheckedChanged += delegate { if (!loading) { Settings.Set("phoneDetails", phoneDetailsBox.Checked ? "1" : "0"); PhoneRelay.Reload(); } };
-            y += S(38);
 
-            phoneSkipLabel = Label(page, "Skip apps", S(24), y + S(3));
-            phoneSkipBox = TextField(page, y, "phoneSkip", false);
-            y += S(30);
-            var skipNote = Label(page, "Separated by commas, e.g. Outlook, Teams", S(FieldX - 3), y);
-            skipNote.ForeColor = Muted;
-            y += skipNote.Height + S(16);
+            phoneSkipLabel = Label(page, "Skip apps", S(24), y);
+            phoneSkipBox = TextField(page, "Skip apps", null, false);
+            phoneSkipNote = Label(page, "Separated by commas, e.g. Outlook, Teams", S(FieldX - 3), y);
+            phoneSkipNote.ForeColor = Muted;
 
             phoneTestButton = FlatButton(page, "Send a test", new Rectangle(S(24), y, S(130), S(30)));
-            phoneStatus = Label(page, "", S(166), y + S(6));
-            phoneStatus.ForeColor = Muted;
+            phoneStatus = Label(page, "", S(24), y);
             phoneTestButton.Click += delegate
             {
+                int test = ++phoneTest;
                 phoneTestButton.Enabled = false;
-                phoneStatus.ForeColor = Muted;
-                phoneStatus.Text = "Sending…";
+                PhoneStatus("Sending…", Muted);
                 System.Threading.ThreadPool.QueueUserWorkItem(_ =>
                 {
                     string error = PhoneRelay.SendTest();
@@ -474,92 +509,150 @@ namespace WinNotch
                     {
                         BeginInvoke((Action)delegate
                         {
+                            if (test != phoneTest) return;
                             phoneTestButton.Enabled = true;
-                            phoneStatus.ForeColor = error == null && problem == null ? Color.FromArgb(120, 210, 140) : Color.FromArgb(255, 140, 120);
-                            phoneStatus.Text = error ?? (problem == null ? "Sent. Check your phone." : "Sent, but " + problem);
+                            if (error != null) PhoneStatus(error, PhoneBad);
+                            else if (problem != null) PhoneStatus("The test was sent, but real ones won't be yet. " + problem, PhoneBad);
+                            else PhoneStatus("Sent. Check your phone.", Color.FromArgb(120, 210, 140));
                         });
                     }
                     catch (InvalidOperationException) { }
                 });
             };
-            y += S(46);
 
-            var privacy = Label(page, "Sends the app's name, the title and, if ticked, the text to the service you pick. "
-                + "On ntfy.sh anyone who knows a topic can read it: make it long and random. The token is stored encrypted.", S(24), y);
-            privacy.ForeColor = Muted;
+            phonePrivacy = Label(page, "", S(24), y);
+            phonePrivacy.ForeColor = Muted;
+
+            // Whether Windows lets the notifications be read is known a moment after a service
+            // is picked: said here right away, not only after a test.
+            phoneCheck = new Timer { Interval = 1200 };
+            phoneCheck.Tick += delegate
+            {
+                phoneCheck.Stop();
+                if (PhoneRelay.Problem != null && phoneStatus.Text.Length == 0) PhoneStatus(PhoneRelay.Problem, PhoneBad);
+            };
+            Disposed += delegate { phoneCheck.Dispose(); };
         }
 
-        /// A one-line text box at the right of a row's label; saved to Settings as it's typed.
-        TextBox TextField(Panel page, int y, string key, bool secret)
+        static readonly Color PhoneBad = Color.FromArgb(255, 140, 120);
+
+        void PhoneStatus(string text, Color color)
         {
-            var box = new TextBox
-            {
-                Bounds = new Rectangle(S(FieldX), y, S(FieldW), S(26)),
-                BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Field,
-                ForeColor = Color.White,
-                UseSystemPasswordChar = secret,
-            };
+            phoneStatus.ForeColor = color;
+            phoneStatus.Text = text;
+            LayoutPhone();
+        }
+
+        /// A one-line text box at the right of a row's label; saved as it's typed, for the picked
+        /// service (part: which of its settings), or for them all (null: the apps to skip).
+        TextBox TextField(Panel page, string name, string part, bool secret)
+        {
+            var field = new DarkField(s) { Bounds = new Rectangle(S(FieldX), 0, S(FieldW), S(28)) };
+            var box = field.Box;
+            box.AccessibleName = name;
+            box.UseSystemPasswordChar = secret;
             box.TextChanged += delegate
             {
                 if (loading) return;
-                Settings.Set(key, secret ? PhoneRelay.Protect(box.Text) : box.Text.Trim());
+                string key = part == null ? "phoneSkip" : PhoneRelay.Key(PhoneRelay.Service, part);
+                Settings.Set(key, secret ? PhoneRelay.Protect(box.Text.Trim()) : box.Text.Trim());
                 PhoneRelay.Reload();
+                if (phoneStatus.Text.Length > 0 && phoneTestButton.Enabled) PhoneStatus("", Muted); // it was about the old text
             };
-            page.Controls.Add(box);
+            page.Controls.Add(field);
             return box;
         }
 
         void ReloadPhone()
         {
+            // Back from Windows' settings, perhaps with the access just granted: try again.
+            if (PhoneRelay.Problem != null)
+            {
+                PhoneRelay.Reload();
+                if (phoneTestButton.Enabled) PhoneStatus("", Muted);
+                phoneCheck.Start();
+            }
             phoneServiceBox.SelectedIndex = (int)PhoneRelay.Service;
-            phoneServerBox.Text = Settings.Get("phoneServer") ?? "";
-            phoneTargetBox.Text = Settings.Get("phoneTarget") ?? "";
-            phoneTokenBox.Text = PhoneRelay.Unprotect(Settings.Get("phoneToken"));
             phoneSkipBox.Text = Settings.Get("phoneSkip") ?? "";
             phoneAwayBox.Checked = Settings.Get("phoneOnlyAway") != "0";
             phoneDetailsBox.Checked = Settings.Get("phoneDetails") != "0";
-            UpdatePhoneFields();
+            LoadPhoneFields();
         }
 
-        /// Which boxes the picked service uses, and what they're called.
-        void UpdatePhoneFields()
+        /// The picked service's own server, topic or key, and token; what its boxes are called.
+        void LoadPhoneFields()
         {
-            var service = (PhoneService)Math.Max(0, phoneServiceBox.SelectedIndex);
-            bool on = service != PhoneService.Off;
+            var service = PhoneRelay.Service;
+            phoneServerBox.Text = Settings.Get(PhoneRelay.Key(service, "Server")) ?? "";
+            phoneTargetBox.Text = Settings.Get(PhoneRelay.Key(service, "Target")) ?? "";
+            phoneTokenBox.Text = PhoneRelay.Unprotect(Settings.Get(PhoneRelay.Key(service, "Token")));
+
             phoneServerLabel.Text = service == PhoneService.Webhook ? "URL" : "Server";
-            phoneTargetLabel.Text = service == PhoneService.Bark ? "Device key" : "Topic";
-            phoneTargetLabel.Visible = phoneTargetBox.Visible = service != PhoneService.Webhook;
-            // Off: every row there, greyed, so the page has no hole in it.
-            phoneTokenLabel.Visible = phoneTokenBox.Visible = service == PhoneService.Ntfy || !on;
-            foreach (var label in new[] { phoneServerLabel, phoneTargetLabel, phoneTokenLabel, phoneSkipLabel }) label.ForeColor = on ? Color.White : DarkUI.Off;
-            foreach (Control c in new Control[] { phoneServerBox, phoneTargetBox, phoneTokenBox, phoneSkipBox, phoneAwayBox, phoneDetailsBox, phoneTestButton })
-                c.Enabled = on;
-            string[] notes =
+            phoneTargetLabel.Text = phoneTargetBox.AccessibleName = service == PhoneService.Bark ? "Device key" : "Topic";
+            phoneServiceNote.Text = new[]
             {
                 "Pick a service to see how to set it up.",
                 "1. Install the ntfy app on your phone.\n"
-                    + "2. In it, tap + and subscribe to the Topic below.\n"
-                    + "3. Press Send a test: it should arrive in seconds.",
-                "1. Install Bark on your iPhone; allow notifications.\n"
+                    + "2. In it, tap + and subscribe to the topic below.\n"
+                    + "3. Press Send a test: it arrives within seconds.",
+                "1. Install Bark on your iPhone and allow notifications.\n"
                     + "2. Copy the key from its address: api.day.app/KEY/...\n"
-                    + "3. Paste it as the Device key below; Send a test.",
-                "Each notification is POSTed to the URL as JSON: app, title, body, time.",
-            };
-            phoneServiceNote.Text = notes[(int)service];
+                    + "3. Paste it below and press Send a test.",
+                "Each notification is POSTed to the URL as JSON:\napp, title, body and time.",
+            }[(int)service];
+            phonePrivacy.Text = service == PhoneService.Ntfy
+                ? "On ntfy.sh anyone who knows the topic can read it: keep it long and random. The token is stored encrypted."
+                : "The app's name, the title and, if ticked, the text go to this service.";
             // Grey hints in the empty boxes.
-            Cue(phoneServerBox, service == PhoneService.Ntfy ? "ntfy.sh (leave empty)" : service == PhoneService.Bark ? "api.day.app (leave empty)" : "https://...");
-            Cue(phoneTokenBox, "Only for your own server");
-            Cue(phoneSkipBox, "None");
+            ((CueBox)phoneServerBox).Cue = service == PhoneService.Ntfy ? "ntfy.sh (leave empty)" : service == PhoneService.Bark ? "api.day.app (leave empty)" : "https://...";
+            ((CueBox)phoneTargetBox).Cue = service == PhoneService.Bark ? "The key from Bark's address" : "A long, random name";
+            ((CueBox)phoneTokenBox).Cue = "Only for your own server";
+            ((CueBox)phoneSkipBox).Cue = "None";
+            LayoutPhone();
         }
 
-        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, string lParam);
-
-        /// A grey hint shown while the box is empty (EM_SETCUEBANNER).
-        static void Cue(TextBox box, string hint)
+        /// The rows the picked service needs, one below the other.
+        void LayoutPhone()
         {
-            SendMessage(box.Handle, 0x1501, IntPtr.Zero, hint);
+            var service = PhoneRelay.Service;
+            bool on = service != PhoneService.Off, topic = service == PhoneService.Ntfy;
+            int y = phoneTop - S(6);
+            phoneServiceNote.Top = y;
+            y += phoneServiceNote.Height + S(12);
+
+            Action<Label, TextBox, bool> row = (label, box, show) =>
+            {
+                label.Visible = box.Parent.Visible = show;
+                if (!show) return;
+                label.Top = y + S(4);
+                box.Parent.Top = y;
+                y += S(36);
+            };
+            int targetY = y + (service == PhoneService.Webhook ? 0 : S(36));
+            row(phoneServerLabel, phoneServerBox, on);
+            row(phoneTargetLabel, phoneTargetBox, on && service != PhoneService.Webhook);
+            phoneTargetBox.Parent.Width = S(topic ? FieldW - 60 : FieldW);
+            phoneCopyButton.Visible = topic;
+            phoneCopyButton.Top = targetY;
+            row(phoneTokenLabel, phoneTokenBox, topic);
+            y += S(4);
+
+            foreach (var c in new Control[] { phoneAwayBox, phoneDetailsBox, phoneSkipNote, phoneTestButton, phoneStatus, phonePrivacy }) c.Visible = on;
+            phoneAwayBox.Top = y;
+            phoneDetailsBox.Top = y + S(27);
+            y += S(64);
+            row(phoneSkipLabel, phoneSkipBox, on);
+            phoneSkipNote.Top = y - S(5);
+            y += phoneSkipNote.Height + S(8);
+
+            phoneTestButton.Top = y;
+            // A short answer beside the button; a longer one below it, as wide as the page.
+            var one = TextRenderer.MeasureText(phoneStatus.Text, phoneStatus.Font);
+            bool beside = one.Width < phoneStatus.Parent.Width - S(166) - S(24);
+            phoneStatus.Location = beside ? new Point(S(166), y + S(6)) : new Point(S(24), y + S(38));
+            y += S(42);
+            if (!beside) y += phoneStatus.Height + S(6);
+            phonePrivacy.Top = y;
         }
 
 // MARK: Activities

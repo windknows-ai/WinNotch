@@ -45,6 +45,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -118,7 +119,8 @@ namespace WinNotch
             if (immersiveUp) immersive.SavePage(path);
         }
 
-        double immersiveWarmed = -1000;
+        double immersiveWarmed = -1000, immersivePreloaded;
+
 
         /// From the media timer (every 16 ms while the view is up): the song's news for the page.
         /// While the music view shows, the page is got ready in the background, so the button
@@ -128,11 +130,19 @@ namespace WinNotch
             if (immersiveUp) immersive.Pump();
             else if (MusicShowing)
             {
+                if (animating || dp < 0.99) return; // not while it opens
                 if (Now - immersiveWarmed > 30)
                 {
                     immersiveWarmed = Now;
-                    if (WebViewParts.Prepare()) WarmImmersiveView();
+                    System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        if (!WebViewParts.Prepare()) return;
+                        try { BeginInvoke((Action)(() => { if (MusicShowing) WarmImmersiveView(); })); }
+                        catch (InvalidOperationException) { } // closing
+                    });
                 }
+                if (Now - immersivePreloaded < 0.25) return;
+                immersivePreloaded = Now;
                 // The song, its cover and lyrics already in the page: none of that work falls
                 // in the first frames of growing.
                 if (immersive != null) immersive.Preload();
@@ -142,8 +152,22 @@ namespace WinNotch
         [MethodImpl(MethodImplOptions.NoInlining)]
         void WarmImmersiveView()
         {
-            if (immersive == null) immersive = new ImmersiveView(this);
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            MakeImmersive();
             immersive.Warm();
+            if (Program.Debug) Program.Log("immersive: warming took " + (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000 / System.Diagnostics.Stopwatch.Frequency + " ms");
+        }
+
+        void PreloadPage()
+        {
+            if (immersive != null) immersive.Preload();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void MakeImmersive()
+        {
+            if (immersive == null) immersive = new ImmersiveView(this);
+            immersive.MakeForm();
         }
 
         /// On quitting: gone at once.
@@ -193,7 +217,14 @@ namespace WinNotch
             /// The folder the browser keeps its data in (cache, settings).
             public static string DataFolder { get { return Path.Combine(Root, "Data"); } }
 
+            static readonly object preparing = new object();
+
             public static bool Prepare()
+            {
+                lock (preparing) return PrepareOnce();
+            }
+
+            static bool PrepareOnce()
             {
                 if (ready) return true;
                 try
@@ -315,12 +346,18 @@ namespace WinNotch
                 o = owner;
                 LyricLook saved;
                 if (Enum.TryParse(Settings.Get("immersiveLook") ?? "", out saved) && Enum.IsDefined(typeof(LyricLook), saved)) look = saved;
-                idle.Tick += delegate { idle.Stop(); Release(); };
+                idle.Tick += delegate { if (o.SongWantsPage) return; idle.Stop(); Release(); };
                 // If the page doesn't answer while closing (stuck or gone), hide anyway.
                 hideLate.Tick += delegate { hideLate.Stop(); if (!Goal) Hide(); };
             }
 
             // MARK: Window and page
+
+            /// Its window, hidden (without the browser in it, which takes a lot of memory).
+            public void MakeForm()
+            {
+                if (form == null) BuildForm();
+            }
 
             void BuildForm()
             {
@@ -351,8 +388,15 @@ namespace WinNotch
                 {
                     if (form == null) BuildForm();
                     var options = new CoreWebView2EnvironmentOptions();
+                    var part = System.Diagnostics.Stopwatch.StartNew();
                     env = await CoreWebView2Environment.CreateAsync(null, WebViewParts.DataFolder, options);
-                    var made = await env.CreateCoreWebView2ControllerAsync(form.Handle);
+                    Program.Log("immersive: environment after " + part.ElapsedMilliseconds + " ms");
+                    part.Restart();
+                    var making = env.CreateCoreWebView2ControllerAsync(form.Handle);
+                    Program.Log("immersive: controller asked for in " + part.ElapsedMilliseconds + " ms");
+                    var made = await making;
+                    Program.Log("immersive: controller there after " + part.ElapsedMilliseconds + " ms");
+                    part.Restart();
                     if (form == null || quitting) { made.Close(); return; }
                     controller = made;
                     // See-through until the page draws: the window's own background (the
@@ -392,6 +436,7 @@ namespace WinNotch
                         }
                     };
                     web.Navigate(Origin + "index.html");
+                    Program.Log("immersive: set up in " + part.ElapsedMilliseconds + " ms");
                 }
                 catch (WebView2RuntimeNotFoundException)
                 {
@@ -431,7 +476,7 @@ namespace WinNotch
                 idle.Start();
             }
 
-            /// After a while closed: the browser and its memory go; the next open starts it again.
+            /// After a while closed, and no song playing: the browser and its memory go; the next open starts it again.
             void Release()
             {
                 if (shown) return;
@@ -444,6 +489,7 @@ namespace WinNotch
                 form = null;
                 coverPng = null;
                 coverOf = null;
+                coverPacking = null;
                 ForgetSent();
                 Program.Log("immersive: page released");
             }
@@ -688,6 +734,7 @@ namespace WinNotch
                         pageReady = true;
                         ForgetSent();
                         Program.Log("immersive: page ready");
+                        o.SendSongAhead();
                         if (Program.Script != null && !shown) Prestage();
                         if (Goal && o.immersiveUp && !shown && !failed) Show();
                         break;
@@ -787,6 +834,25 @@ namespace WinNotch
                 Post(b.ToString());
             }
 
+            Task<byte[]> coverPacking;
+
+            static Task<byte[]> PackCover(Bitmap copy)
+            {
+                return Task.Run(() =>
+                {
+                    try
+                    {
+                        using (copy)
+                        using (var stream = new MemoryStream())
+                        {
+                            copy.Save(stream, ImageFormat.Png);
+                            return stream.ToArray();
+                        }
+                    }
+                    catch { return null; }
+                });
+            }
+
             void SendTrack(MediaSource np)
             {
                 bool has = np != null && np.HasTrack;
@@ -796,16 +862,14 @@ namespace WinNotch
                     coverOf = art;
                     coverPng = null;
                     coverSerial++;
-                    if (art != null)
-                        try
-                        {
-                            using (var stream = new MemoryStream())
-                            {
-                                art.Save(stream, ImageFormat.Png);
-                                coverPng = stream.ToArray();
-                            }
-                        }
-                        catch { coverPng = null; }
+                    // Packed in the background, a copy (a picture can't be used by two at once).
+                    coverPacking = art == null ? null : PackCover(new Bitmap(art));
+                }
+                if (coverPacking != null)
+                {
+                    if (!coverPacking.IsCompleted) return; // the song's sent with its cover, next time
+                    coverPng = coverPacking.Result;
+                    coverPacking = null;
                 }
                 var c = np != null ? np.Accent : Color.FromArgb(70, 155, 255);
                 var b = new StringBuilder(400);

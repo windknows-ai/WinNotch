@@ -56,8 +56,8 @@ Rest the pointer on it for a moment and it drops open into live charts:
   pauses, the arrow keys skip 5 seconds, V changes the visualizer; the controls and pointer
   fade when you leave the mouse still; Esc, a double-click or the button at the top-right
   shrinks it back into the notch. It's a web page drawn by the graphics card (WebGL, in
-  Microsoft's WebView2), at the display's refresh rate; it loads in the background while the
-  music view is open, and is let go a few minutes after it closes.
+  Microsoft's WebView2), at the display's refresh rate; it loads in the background while a
+  song plays, and is let go a few minutes after the music stops.
 - **File shelf:** drag files or folders onto the notch and drop them to keep them there for
   later; drag one out again to drop it anywhere, or click it to open it. A small tray at the
   notch's left edge shows how many it holds. The shelf keeps references, not copies, and
@@ -134,9 +134,9 @@ Rest the pointer on it for a moment and it drops open into live charts:
   Ctrl+Alt+Shift+M, then Ctrl+Alt+K) and shown in Settings.
 - **Launch at login**, a **settings window**, an **opacity** setting, a tray icon, and support
   for **any display** you pick.
-- **Light:** under 1% of one CPU core and about 75 MB while idle; animations run at your
-  display's refresh rate, Now Playing's scrolling and level bars at 30 fps and the visualizer at
-  60 fps, only while they're on screen.
+- **Light and smooth:** under 1% of one CPU core and about 75 MB while idle; animations, the
+  visualizer and Now Playing's scrolling run at your display's refresh rate, only while they're
+  on screen. While a song plays, the full screen page waits in the background (about 80 MB more).
 
 ![Ring meters](docs/notch-rings.png)
 
@@ -320,7 +320,7 @@ Then:
 - **When it sends:** by default only while you're away (the PC is locked, or there's been no
   mouse or keyboard input for 5 minutes); at the PC you've already seen them. Untick **Only while
   I'm away** to get them all the time (also handy to try it out with a real notification).
-- **What it sends:** the app's name, the title and the text. Untick **Include the message text**
+- **What it sends:** the app's name, the title and the text. Untick **Include the text**
   to send only the app and the title. **Skip apps** takes app names, comma-separated, as Windows
   shows them (e.g. `Outlook, Teams`).
 - The same notification within a minute is sent once, and at most 20 go out a minute.
@@ -328,8 +328,8 @@ Then:
   right key (Bark), and that notifications are allowed for the app in the phone's settings. In
   the ntfy app, tap the topic: if the tests are listed there but didn't pop up, it's the phone's
   notification settings. On the PC, Windows has to let apps read notifications: Settings →
-  Privacy & security → Notifications → **Let apps access your notifications** (Send a test says
-  so if it's off).
+  Privacy & security → Notifications → **Let apps access your notifications** (the page says so
+  if it's off).
 
 ## Privacy
 
@@ -366,6 +366,9 @@ Windows account (DPAPI).
 | File | What's in it |
 | --- | --- |
 | `Notch.cs` | Program entry, the notch window: shape, animation, layout, header, dragging, menu |
+| `Layers.cs` | Drawing smoothly: still content is drawn once and kept, so a frame redraws only what moves |
+| `Pixels.cs` | The shadow, visualizer bars and card surfaces, written straight into the picture's pixels |
+| `Ready.cs` | Getting pages, windows and code ready while nothing moves, so the first opening is smooth too |
 | `Detail.cs` | The detail view: 15 minutes of history, cards, charts and their ranges |
 | `Processes.cs` | The busiest processes for the CPU, memory and GPU cards |
 | `Activities.cs` | The live-activity framework: queue, priorities, crossfade, tint, the island |

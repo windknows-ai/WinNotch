@@ -18,11 +18,11 @@ if ($Action -eq "run") {
     Start-Sleep -Milliseconds 300
 }
 
-$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Media.cs", "NowPlaying.cs", "MusicView.cs", "Visualizer.cs", "Immersive.cs", "Processes.cs", "Lyrics.cs", "WordLyrics.cs", "Shelf.cs", "Timer.cs", "Privacy.cs", "Agents.cs", "AgentHook.cs", "Usage.cs","Screenshots.cs", "Mixer.cs", "Terminal.cs", "PhoneRelay.cs", "Startup.cs", "Modes.cs", "SettingsWindow.cs", "SettingsControls.cs", "Record.cs", "Script.cs" |
+$sources = "Notch.cs", "Sensors.cs", "Detail.cs", "Activities.cs", "LiveActivities.cs", "Audio.cs", "Watchers.cs", "Media.cs", "NowPlaying.cs", "MusicView.cs", "Layers.cs", "Pixels.cs", "Ready.cs", "Visualizer.cs", "Immersive.cs", "Processes.cs", "Lyrics.cs", "WordLyrics.cs", "Shelf.cs", "Timer.cs", "Privacy.cs", "Agents.cs", "AgentHook.cs", "Usage.cs","Screenshots.cs", "Mixer.cs", "Terminal.cs", "PhoneRelay.cs", "Startup.cs", "Modes.cs", "SettingsWindow.cs", "SettingsControls.cs", "Record.cs", "Script.cs" |
     ForEach-Object { Join-Path $here $_ }
 
 # x64: the ETW frame counter lays out native structs for 64-bit.
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 `
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /unsafe /codepage:65001 `
     /out:"$exe" /win32icon:"$here\WinNotch.ico" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Management.dll /r:System.Web.Extensions.dll /r:System.Security.dll `
     /r:"$here\lib\Microsoft.Web.WebView2.Core.dll" `

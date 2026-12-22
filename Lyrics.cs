@@ -434,6 +434,7 @@ namespace WinNotch
                         lyricIndex = -1;
                         Program.Log("lyrics: " + (lines != null ? lines.Length + " lines" : "none"));
                         Render();
+                        GetSongReady();
                     }));
                 }
                 catch { }
@@ -548,10 +549,8 @@ namespace WinNotch
 
             // Soft edges where the line runs out of room.
             int fade = (int)Math.Round(28 * s);
-            using (var l = new LinearGradientBrush(new Rectangle(left - 1, top, fade + 1, bottom - top), leftBack, Color.FromArgb(0, leftBack), LinearGradientMode.Horizontal))
-                cg.FillRectangle(l, left, top, fade, bottom - top);
-            using (var rr = new LinearGradientBrush(new Rectangle(right - fade, top, fade + 1, bottom - top), Color.FromArgb(0, rightBack), rightBack, LinearGradientMode.Horizontal))
-                cg.FillRectangle(rr, right - fade, top, fade, bottom - top);
+            FadeEdge(left, top + rowOffset, fade, bottom - top, leftBack, true);
+            FadeEdge(right - fade, top + rowOffset, fade, bottom - top, rightBack, false);
         }
 
         /// A pixel of the content drawn so far (after a flush), opaque.

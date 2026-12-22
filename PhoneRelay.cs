@@ -53,6 +53,10 @@ namespace WinNotch
 
         public static PhoneService Service { get { return config.Service; } }
 
+        static volatile string problem;
+        /// Why the notifications can't be read, once the watching has found out; null when they can.
+        public static string Problem { get { return problem; } }
+
         // MARK: Settings
 
         public static void Start()
@@ -67,16 +71,39 @@ namespace WinNotch
             running = false;
         }
 
+        /// Each service has its own server, topic or key, and token (part: Server, Target, Token):
+        /// picking another one must never send it what belongs to the last.
+        public static string Key(PhoneService service, string part) { return "phone" + service + part; }
+
+        /// Up to 1.0.7 the services shared one set of the three: it goes to the one it was for.
+        static void Split()
+        {
+            if (Settings.Get("phoneSplit") != null) return;
+            string server = Settings.Get("phoneServer") ?? "", target = Settings.Get("phoneTarget") ?? "", token = Settings.Get("phoneToken") ?? "";
+            if (server.Length + target.Length + token.Length == 0) return;
+            PhoneService owner;
+            if (!Enum.TryParse(Settings.Get("phoneService") ?? "", true, out owner) || owner == PhoneService.Off)
+                owner = target.Length == 0 ? PhoneService.Webhook : target.StartsWith("winnotch-") || token.Length > 0 ? PhoneService.Ntfy : PhoneService.Bark;
+            Settings.Set(Key(owner, "Server"), server);
+            Settings.Set(Key(owner, "Target"), target);
+            Settings.Set(Key(owner, "Token"), token);
+            Settings.Set("phoneSplit", "1");
+        }
+
         /// Reads the settings again; starts or stops the watching to match.
         public static void Reload()
         {
+            Split();
             var c = new Config();
             PhoneService service;
             c.Service = Enum.TryParse(Settings.Get("phoneService") ?? "", true, out service) ? service : PhoneService.Off;
-            c.Server = (Settings.Get("phoneServer") ?? "").Trim().TrimEnd('/');
+            c.Server = (Settings.Get(Key(c.Service, "Server")) ?? "").Trim();
+            // Bark's takes "/push" after it; a webhook's address stays exactly as typed.
+            if (c.Service != PhoneService.Webhook) c.Server = c.Server.TrimEnd('/');
+            if (c.Server.Length > 0 && c.Server.IndexOf("://") < 0) c.Server = "https://" + c.Server;
             if (c.Server.Length == 0) c.Server = c.Service == PhoneService.Bark ? BarkServer : c.Service == PhoneService.Ntfy ? NtfyServer : "";
-            c.Target = (Settings.Get("phoneTarget") ?? "").Trim();
-            c.Token = Unprotect(Settings.Get("phoneToken"));
+            c.Target = (Settings.Get(Key(c.Service, "Target")) ?? "").Trim();
+            c.Token = c.Service == PhoneService.Ntfy ? Unprotect(Settings.Get(Key(c.Service, "Token"))) : "";
             c.OnlyAway = Settings.Get("phoneOnlyAway") != "0";
             c.Details = Settings.Get("phoneDetails") != "0";
             foreach (var name in (Settings.Get("phoneSkip") ?? "").Split(','))
@@ -87,6 +114,8 @@ namespace WinNotch
             // carries on.
             bool want = c.Service != PhoneService.Off;
             running = want;
+            if (!want) problem = null;
+            if (Program.Script != null) return; // a made-up desktop: this computer's stay unread
             if (want && (thread == null || !thread.IsAlive))
             {
                 thread = new Thread(Watch) { IsBackground = true, Name = "phone relay" };
@@ -160,7 +189,7 @@ namespace WinNotch
         static void Watch()
         {
             Program.Log("phone: watching notifications");
-            string problem = AccessProblem();
+            problem = AccessProblem();
             if (problem != null)
             {
                 Program.Log("phone: " + problem);
@@ -292,16 +321,46 @@ namespace WinNotch
             catch (WebException e)
             {
                 var response = e.Response as HttpWebResponse;
-                if (response == null) return "Couldn't reach " + Host(url) + ": " + e.Message;
+                if (response == null) return "Couldn't reach " + Host(url) + ": " + Why(e.Status);
                 string detail = "";
                 try { using (var reader = new StreamReader(response.GetResponseStream())) detail = reader.ReadToEnd(); } catch { }
-                if (detail.Length > 160) detail = detail.Substring(0, 160);
-                return Host(url) + " answered " + (int)response.StatusCode + " " + response.StatusDescription + (detail.Length > 0 ? ": " + detail.Trim() : "");
+                return Host(url) + " answered " + (int)response.StatusCode + " " + response.StatusDescription + Reason(detail);
             }
             catch (Exception e)
             {
                 return "Couldn't send: " + e.Message;
             }
+        }
+
+        /// Why there was no answer. (Windows' own words come in Windows' language and say little.)
+        static string Why(WebExceptionStatus status)
+        {
+            switch (status)
+            {
+                case WebExceptionStatus.NameResolutionFailure: return "there's no such address, or this PC is offline.";
+                case WebExceptionStatus.ConnectFailure: return "nothing answers at that address.";
+                case WebExceptionStatus.Timeout: return "it took too long to answer.";
+                case WebExceptionStatus.TrustFailure: return "its certificate isn't trusted.";
+                case WebExceptionStatus.SecureChannelFailure:
+                case WebExceptionStatus.SendFailure: return "no secure connection. A server without https needs http:// before its address.";
+                default: return "the connection broke off (" + status + ").";
+            }
+        }
+
+        /// What a server says went wrong, out of its answer: ntfy's "error", Bark's "message". A web
+        /// page says nothing useful here.
+        static string Reason(string answer)
+        {
+            answer = answer.Trim();
+            try
+            {
+                var said = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(answer);
+                object text;
+                if (said != null && (said.TryGetValue("error", out text) || said.TryGetValue("message", out text)) && text is string) answer = (string)text;
+            }
+            catch (Exception) { }
+            if (answer.Length == 0 || answer.StartsWith("<")) return "";
+            return ": " + (answer.Length > 120 ? answer.Substring(0, 120) + "…" : answer);
         }
 
         static string Host(string url)

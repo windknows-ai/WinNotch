@@ -472,8 +472,11 @@ namespace WinNotch
 
         /// From the media timer: runs the capture while a visualizer is on screen and music plays,
         /// and eases the shown levels toward it (quick up, slower down; caps fall slowly).
-        void StepVisualizer(bool playing)
+        void StepVisualizer(bool playing, double dt)
         {
+            // The pace was set for 60 steps a second; now there's one for each frame.
+            float steps = (float)Math.Min(4, dt * 60);
+            float rise = 1 - (float)Math.Pow(0.4, steps), fall = 1 - (float)Math.Pow(0.8, steps), glide = 1 - (float)Math.Pow(0.5, steps);
             // Kept for a second after it was last drawn, so a transition that hides it for a few
             // frames doesn't restart the capture.
             if (visualizerDrawn || ImmersiveUp) visualizerSeen = Now;
@@ -507,13 +510,13 @@ namespace WinNotch
                 Array.Clear(waveGoal, 0, waveGoal.Length);
             }
             // Each line eased toward the next, so the scope glides rather than flickers.
-            for (int i = 0; i < visWave.Length; i++) visWave[i] += (waveGoal[i] - visWave[i]) * 0.5f;
+            for (int i = 0; i < visWave.Length; i++) visWave[i] += (waveGoal[i] - visWave[i]) * glide;
 
             for (int b = 0; b < Spectrum.Bands; b++)
             {
                 float goal = visGoal[b];
-                visLevel[b] += (goal - visLevel[b]) * (goal > visLevel[b] ? 0.6f : 0.2f);
-                visCap[b] = Math.Max(visLevel[b], visCap[b] - 0.012f);
+                visLevel[b] += (goal - visLevel[b]) * (goal > visLevel[b] ? rise : fall);
+                visCap[b] = Math.Max(visLevel[b], visCap[b] - 0.012f * steps);
             }
         }
 
@@ -579,43 +582,33 @@ namespace WinNotch
             float used = n * barW + (n - 1) * gap, x = r.X + (r.Width - used) / 2;
             float min = Math.Max(2, (float)Math.Round(2 * s));
             float mid = r.Y + r.Height / 2;
-            using (var brush = mirror
-                ? new LinearGradientBrush(new RectangleF(r.X - 1, r.Y, r.Width + 2, r.Height), Dim(light, alpha), Dim(light, alpha), LinearGradientMode.Horizontal)
-                : new LinearGradientBrush(new RectangleF(r.X, r.Y - 1, r.Width, r.Height + 2), Dim(light, alpha), Dim(color, alpha), LinearGradientMode.Vertical))
-            using (var cap = new SolidBrush(Dim(light, alpha * 0.85f)))
+            // Each on its own with GDI+ took longer than all the rest of the music view.
+            cg.Flush(FlushIntention.Sync);
+            Native.GdiFlush();
+            var rows = new uint[mirror ? 1 : (int)Math.Ceiling(r.Height) + 2];
+            int rowsFrom = (int)Math.Floor(r.Y);
+            if (!mirror) for (int i = 0; i < rows.Length; i++) rows[i] = Bgra(Dim(Mix(light, color, (rowsFrom + i + 0.5f - r.Y) / r.Height), alpha));
+            uint cap = Bgra(Dim(light, alpha * 0.85f));
+            for (int i = 0; i < n; i++)
             {
                 if (mirror)
                 {
-                    // Edges in the cover's color, the middle lighter.
-                    var blend = new ColorBlend
-                    {
-                        Colors = new[] { Dim(color, alpha), Dim(light, alpha), Dim(color, alpha) },
-                        Positions = new[] { 0f, 0.5f, 1f },
-                    };
-                    brush.InterpolationColors = blend;
+                    // Symmetric from the center outward: the bass in the middle (from just
+                    // above the lowest band, which is often quiet and would leave a dip). Edges
+                    // in the cover's color, the middle lighter.
+                    float d = Math.Abs(i - (n - 1) / 2f) / ((n - 1) / 2f);
+                    float v = VisAt((int)Math.Round((0.06f + 0.94f * d) * (n - 1)), n, visLevel);
+                    float h = Math.Max(min, v * r.Height);
+                    FillBox(x, mid - h / 2, barW, h, barW / 2, Bgra(Dim(Mix(light, color, Math.Abs(x + barW / 2 - r.X - r.Width / 2) / (r.Width / 2)), alpha)));
                 }
-                for (int i = 0; i < n; i++)
+                else
                 {
-                    float v = VisAt(i, n, visLevel);
-                    if (mirror)
-                    {
-                        // Symmetric from the center outward: the bass in the middle (from just
-                        // above the lowest band, which is often quiet and would leave a dip).
-                        float d = Math.Abs(i - (n - 1) / 2f) / ((n - 1) / 2f);
-                        v = VisAt((int)Math.Round((0.06f + 0.94f * d) * (n - 1)), n, visLevel);
-                        float h = Math.Max(min, v * r.Height);
-                        using (var path = RoundRect(new RectangleF(x, mid - h / 2, barW, h), barW / 2)) cg.FillPath(brush, path);
-                    }
-                    else
-                    {
-                        float h = Math.Max(min, v * (r.Height - 3 * s));
-                        using (var path = RoundRect(new RectangleF(x, r.Bottom - h, barW, h), Math.Min(barW / 2, 2 * s))) cg.FillPath(brush, path);
-                        float c = VisAt(i, n, visCap);
-                        if (c > 0.02f)
-                            cg.FillRectangle(cap, x, r.Bottom - Math.Max(min, c * (r.Height - 3 * s)) - 2.5f * s, barW, Math.Max(1, 1.5f * s));
-                    }
-                    x += barW + gap;
+                    float h = Math.Max(min, VisAt(i, n, visLevel) * (r.Height - 3 * s));
+                    FillBox(x, r.Bottom - h, barW, h, Math.Min(barW / 2, 2 * s), 0, rows, rowsFrom);
+                    float c = VisAt(i, n, visCap);
+                    if (c > 0.02f) FillBox(x, r.Bottom - Math.Max(min, c * (r.Height - 3 * s)) - 2.5f * s, barW, Math.Max(1, 1.5f * s), 0, cap);
                 }
+                x += barW + gap;
             }
         }
 
@@ -666,7 +659,8 @@ namespace WinNotch
             int rows = Math.Max(2, (int)((r.Height + gap) / (dot + gap)));
             float x0 = r.X + (r.Width - (cols * dot + (cols - 1) * gap)) / 2;
             float y0 = r.Bottom - dot;
-            using (var on = new SolidBrush(Color.Black))
+            cg.Flush(FlushIntention.Sync);
+            Native.GdiFlush();
                 for (int c = 0; c < cols; c++)
                 {
                     float v = VisAt(c, cols, visLevel);
@@ -678,8 +672,7 @@ namespace WinNotch
                         float y = y0 - row * (dot + gap);
                         // Only lit dots (and the falling cap): unlit ones made a busy grey field.
                         if (row >= lit && !(row == capRow && capRow >= lit)) continue;
-                        on.Color = Dim(Mix(color, light, row / (float)(rows - 1)), alpha * (row < lit ? 1 : 0.7f));
-                        cg.FillEllipse(on, x, y, dot, dot);
+                        FillBox(x, y, dot, dot, dot / 2, Bgra(Dim(Mix(color, light, row / (float)(rows - 1)), alpha * (row < lit ? 1 : 0.7f))));
                     }
                 }
         }

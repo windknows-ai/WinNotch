@@ -313,7 +313,7 @@ namespace WinNotch
         void RecordFrames()
         {
             // The last minute exactly, from the frame timestamps; longer ranges from the per-second record.
-            if (frames.Running && Shows(Group.Fps)) fpsHistory = frames.History(AppProcesses(), 60);
+            if (frames.Running && Shows(Group.Fps)) fpsHistory = frames.History(family ?? AppProcesses(), 60);
         }
 
         // MARK: Drawing
@@ -368,14 +368,19 @@ namespace WinNotch
         void FillCard(RectangleF r, float radius, float alpha)
         {
             if (r.Width < 2 || r.Height < 2) return;
-            var span = new RectangleF(r.X, r.Y - 1, r.Width, r.Height + 2);
-            using (var path = RoundRect(r, radius))
-            using (var fill = new LinearGradientBrush(span, Gray(27, alpha), Gray(17, alpha), 90f))
-                cg.FillPath(fill, path);
-            using (var light = new LinearGradientBrush(span, Gray(62, alpha), Gray(22, alpha), 90f))
-            using (var pen = new Pen(light, 1f))
-            using (var edge = RoundRect(RectangleF.Inflate(r, -0.5f, -0.5f), Math.Max(0, radius - 0.5f)))
-                cg.DrawPath(pen, edge);
+            int from = (int)Math.Floor(r.Y);
+            var edge = new uint[(int)Math.Ceiling(r.Height) + 2];
+            var fill = new uint[edge.Length];
+            for (int i = 0; i < edge.Length; i++)
+            {
+                float t = Clamp01((from + i + 0.5f - r.Y) / r.Height);
+                edge[i] = Bgra(Mix(Gray(62, alpha), Gray(22, alpha), t));
+                fill[i] = Bgra(Mix(Gray(27, alpha), Gray(17, alpha), t));
+            }
+            cg.Flush(FlushIntention.Sync);
+            Native.GdiFlush();
+            FillBox(r.X, r.Y, r.Width, r.Height, radius, 0, edge, from);
+            FillBox(r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2, Math.Max(0, radius - 1), 0, fill, from);
         }
 
         void DrawCard(Group group, RectangleF r, float alpha)

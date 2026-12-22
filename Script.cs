@@ -36,6 +36,8 @@
 //   warm stage | warm terminal  made ready (and filmed) before they're opened, so their first
 //                               frames are in the films
 //   still FILE.png              just the notch as it is now, on a transparent background
+//   settings PAGE               the settings window
+//   nofilm                      frames aren't saved from here on (for timing them, with --debug)
 //   end                         stops, saves, quits
 //   @...                        for the compositor: written to events.txt when its time comes
 
@@ -90,6 +92,7 @@ namespace WinNotch
         bool scriptCaps;
         string scriptCarry;               // a drag out of the notch, till the button's let go
         int scriptDrags;
+        bool scriptFilm = true;
         bool scriptCarryCopy;
         string scriptBackdrop;
 
@@ -123,7 +126,7 @@ namespace WinNotch
             scriptEpochUs = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).Ticks / 10;
             scriptRunning = true;
             ScriptEvent("start " + screen.Width + " " + screen.Height + " " + scriptEpochUs);
-            Render();
+            RenderAll();
             testPointer = ScreenPoint(scriptPointer);
 
             scriptTicker = new Thread(delegate()
@@ -203,8 +206,10 @@ namespace WinNotch
             while (scriptRunning && scriptNext < scriptSteps.Count && scriptSteps[scriptNext].At <= t)
             {
                 var step = scriptSteps[scriptNext++];
+                long began = Stopwatch.GetTimestamp();
                 try { RunStep(step); }
                 catch (Exception e) { Program.Log("script: " + step.Command + " " + step.Rest + ": " + e.Message); ScriptEvent("error " + step.Command + " " + e.Message); }
+                Program.Log(string.Format(Invariant, "step: {0} {1} took {2:F1} ms", step.Command, step.Rest, (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency));
             }
             if (!scriptRunning) return;
             if (glideLength >= 0)
@@ -284,6 +289,8 @@ namespace WinNotch
                     else if (a[0] == "terminal") WarmTerminal();
                     break;
                 case "still": SaveSnapshot(ScriptPath(step.Rest)); break; // just the notch, for the README
+                case "settings": OpenSettings(a[0]); break;
+                case "nofilm": scriptFilm = false; break;
                 case "end": EndScript(); break;
                 default:
                     if (step.Command.StartsWith("@")) ScriptEvent(step.Command + (step.Rest.Length > 0 ? " " + step.Rest : ""));
@@ -434,7 +441,7 @@ namespace WinNotch
             scriptInside = inside;
             if (scriptCarry != null) return; // the drag has it
             if (inside || captured)
-                OnMouseMove(new MouseEventArgs(scriptButton ? MouseButtons.Left : MouseButtons.None, 0, client.X, client.Y, 0));
+                OnMouseMove(new MouseEventArgs(scriptButton ? MouseButtons.Left : MouseButtons.None, 0, client.X - viewX, client.Y, 0));
         }
 
         void ScriptDown()
@@ -443,7 +450,7 @@ namespace WinNotch
             var client = ScriptClient();
             scriptPressedInside = ScriptHits(client);
             ScriptEvent("down");
-            if (scriptPressedInside) OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, client.X, client.Y, 0));
+            if (scriptPressedInside) OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, client.X - viewX, client.Y, 0));
         }
 
         void ScriptUp()
@@ -455,13 +462,13 @@ namespace WinNotch
             if (!scriptPressedInside) return;
             scriptPressedInside = false;
             var client = ScriptClient();
-            OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, client.X, client.Y, 0));
+            OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, client.X - viewX, client.Y, 0));
         }
 
         void ScriptWheel(int notches)
         {
             var client = ScriptClient();
-            if (ScriptHits(client)) OnMouseWheel(new MouseEventArgs(MouseButtons.None, 0, client.X, client.Y, notches * 120));
+            if (ScriptHits(client)) OnMouseWheel(new MouseEventArgs(MouseButtons.None, 0, client.X - viewX, client.Y, notches * 120));
         }
 
         /// For DragOut: the file goes with the pointer (the compositor draws it) until the button

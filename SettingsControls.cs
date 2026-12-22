@@ -124,6 +124,52 @@ namespace WinNotch
         }
     }
 
+    /// A text box with a grey hint while it's empty (Windows' own is too dark to read here).
+    sealed class CueBox : TextBox
+    {
+        string cue = "";
+        public string Cue { get { return cue; } set { cue = value; Invalidate(); } }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg != 0x000F || TextLength > 0 || cue.Length == 0) return; // WM_PAINT
+            using (var g = Graphics.FromHwnd(Handle))
+                TextRenderer.DrawText(g, cue, Font, ClientRectangle, Color.FromArgb(150, 150, 150), BackColor, DarkUI.OneLine | TextFormatFlags.EndEllipsis);
+        }
+
+        protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); if (TextLength == 0) Invalidate(); }
+    }
+
+    /// The frame around a text box, like the lists' and the buttons'.
+    sealed class DarkField : Panel
+    {
+        readonly float s;
+        public readonly CueBox Box = new CueBox { BorderStyle = BorderStyle.None, BackColor = DarkUI.Field, ForeColor = Color.White };
+
+        public DarkField(float s)
+        {
+            this.s = s;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.IBeam;
+            Controls.Add(Box);
+            Box.Enter += delegate { Invalidate(); };
+            Box.Leave += delegate { Invalidate(); };
+            Box.FontChanged += delegate { PlaceBox(); };
+        }
+
+        void PlaceBox() { Box.SetBounds((int)(8 * s), (Height - Box.Height) / 2, Width - (int)(14 * s), Box.Height); }
+        protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); PlaceBox(); }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Box.Focus(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(DarkUI.Back);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            DarkUI.Box(e.Graphics, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 5 * s, DarkUI.Field, Box.Focused ? DarkUI.Accent : DarkUI.Edge);
+        }
+    }
+
     /// A drop-down list: the closed face drawn whole over Windows' own, the items dark.
     sealed class DarkCombo : ComboBox
     {

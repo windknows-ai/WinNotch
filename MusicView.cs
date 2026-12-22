@@ -200,20 +200,20 @@ namespace WinNotch
 
         // MARK: Drawing
 
-        /// The music page: the panel inside the notch's straight sides.
-        void DrawMusicView(float x0, float w, float h, float rt, float alpha)
+        /// Where the music page's panel is: inside the notch's straight sides.
+        RectangleF MusicArea(float x0, float w, float h, float rt)
         {
             float s = scale;
-            float top = NotchH * s + 6 * s, bottom = h - 16 * s;
-            float left = x0 + rt + 16 * s, right = x0 + w - rt - 16 * s;
-            DrawMusicPanel(RectangleF.FromLTRB(left, top, right, bottom), alpha, false);
+            return RectangleF.FromLTRB(x0 + rt + 16 * s, NotchH * s + 6 * s, x0 + w - rt - 16 * s, h - 16 * s);
         }
 
         /// The full music view in a rectangle: cover, text and controls, the visualizer to their
         /// right when there's room, and the other players' covers at the far right. `expanded`:
-        /// grown over the charts (it gets a button back to them).
+        /// grown over the charts (it gets a button back to them). Drawn in two parts, the still one
+        /// kept in a layer (see Layers.cs).
         void DrawMusicPanel(RectangleF area, float alpha, bool expanded)
         {
+            bool still = pass != Pass.Moving, moving = pass != Pass.Still;
             float s = scale;
             var now = NowPlaying;
             float top = area.Top, bottom = area.Bottom, left = area.Left, right = area.Right;
@@ -222,14 +222,14 @@ namespace WinNotch
 
             // Cover, with the player's icon in its corner, glowing softly in its own color.
             float cover = panel;
-            if (now != null && now.Art != null) DrawGlow(new RectangleF(left, top, cover, cover), 12 * s, now.Accent, alpha);
-            DrawCover(now, left, top, cover, 12 * s, alpha);
-            if (now != null)
+            if (still && now != null && now.Art != null) DrawGlow(new RectangleF(left, top, cover, cover), 12 * s, now.Accent, alpha);
+            if (still) DrawCover(now, left, top, cover, 12 * s, alpha);
+            if (still && now != null)
             {
                 string appId = now.AppId;
                 AddHit(new RectangleF(left, top, cover, cover), pt => MediaWatcher.Activate(appId), "cover");
             }
-            if (now != null && now.AppIcon != null)
+            if (still && now != null && now.AppIcon != null)
             {
                 float badge = 22 * s, bx = left + cover - badge - 5 * s, by = top + cover - badge - 5 * s;
                 using (var path = RoundRect(new RectangleF(bx, by, badge, badge), 6 * s))
@@ -248,8 +248,8 @@ namespace WinNotch
             if (expanded)
             {
                 float b = 26 * s, bx = right - b, by = top;
-                using (var fill = new SolidBrush(Gray(44, alpha))) cg.FillEllipse(fill, bx, by, b, b);
-                using (var ink = new SolidBrush(Gray(215, alpha)))
+                if (still) using (var fill = new SolidBrush(Gray(44, alpha))) cg.FillEllipse(fill, bx, by, b, b);
+                if (still) using (var ink = new SolidBrush(Gray(215, alpha)))
                 {
                     float q = 4.6f * s, g = 2.2f * s, ox = bx + b / 2 - q - g / 2, oy = by + b / 2 - q - g / 2;
                     for (int i = 0; i < 4; i++)
@@ -270,7 +270,7 @@ namespace WinNotch
                 if (!expanded) column = right - chip - 14 * s;
                 float cy = columnTop;
                 int most = (int)((bottom - columnTop + gap) / (chip + gap));
-                for (int i = 0; i < Math.Min(most, sources.Count); i++)
+                for (int i = 0; still && i < Math.Min(most, sources.Count); i++)
                 {
                     var source = sources[i];
                     bool shown = now != null && source.Id == now.Id;
@@ -304,13 +304,15 @@ namespace WinNotch
                 {
                     // One line of lyrics along the bottom, level with the volume; the visualizer above.
                     float lineH = 24 * s, lineY = bottom - 4 * s - lineH / 2;
-                    DrawLyrics(new RectangleF(vis.X, lineY, vis.Width, lineH), alpha);
+                    if (moving) DrawLyrics(new RectangleF(vis.X, lineY, vis.Width, lineH), alpha);
                     vis = RectangleF.FromLTRB(vis.Left, vis.Top, vis.Right, lineY - 8 * s);
                 }
-                DrawVisualizer(vis, now != null ? now.Accent : Color.White, alpha, now != null && now.Playing);
+                long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (moving) DrawVisualizer(vis, now != null ? now.Accent : Color.White, alpha, now != null && now.Playing);
+                Took("(visualizer)", began);
                 // Full screen: a small round button in the visualizer's top right corner.
                 float fb = 22 * s, fx = vis.Right - fb, fy = vis.Y - 6 * s;
-                if (Now < visNameUntil)
+                if (moving && Now < visNameUntil)
                 {
                     // The style's name, for a moment after a click changed it.
                     float fade = (float)Math.Min(1, (visNameUntil - Now) / 0.4);
@@ -318,9 +320,22 @@ namespace WinNotch
                         (int)Math.Round(vis.Y + 2 * s), 1, true, (int)Math.Round(vis.Y - 14 * s));
                 }
                 AddHit(vis, pt => { CycleVisualizer(); visNameUntil = Now + 1.4; }, "visualizer");
-                using (var disc = new SolidBrush(Gray(36, alpha))) cg.FillEllipse(disc, fx, fy, fb, fb);
-                using (var pen = new Pen(Gray(215, alpha), 1.4f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                    DrawCorners(cg, pen, fx + fb / 2, fy + fb / 2, 5 * s, false);
+                if (moving)
+                {
+                    cg.Flush(FlushIntention.Sync);
+                    Native.GdiFlush();
+                    FillBox(fx, fy, fb, fb, fb / 2, Bgra(Gray(36, alpha)));
+                    // Four corners (as DrawCorners draws them), each two short strokes.
+                    float t = 1.4f * s, reach = 5 * s, arm = reach * 0.5f + t;
+                    uint ink = Bgra(Gray(215, alpha));
+                    for (int i = 0; i < 4; i++)
+                    {
+                        bool atRight = i % 2 == 1, low = i > 1;
+                        float cornerX = fx + fb / 2 + (atRight ? reach : -reach), cornerY = fy + fb / 2 + (low ? reach : -reach);
+                        FillBox(atRight ? cornerX + t / 2 - arm : cornerX - t / 2, cornerY - t / 2, arm, t, t / 2, ink);
+                        FillBox(cornerX - t / 2, low ? cornerY + t / 2 - arm : cornerY - t / 2, t, arm, t / 2, ink);
+                    }
+                }
                 AddHit(new RectangleF(fx - 4 * s, fy - 4 * s, fb + 8 * s, fb + 8 * s), pt => OpenImmersive(), "immersive");
                 end = x + (int)Math.Round(TextW * s);
                 room = end - x;
@@ -328,6 +343,7 @@ namespace WinNotch
 
             if (now == null || !now.HasTrack)
             {
+                if (!still) return;
                 PutText(now == null ? "Nothing playing" : now.AppName, fontTitle, 170, alpha, x, (int)Math.Round(top + 30 * s), -1, true, (int)Math.Round(top));
                 PutText("Play something in any app and it shows up here.", fontLabel, 150, alpha, x, (int)Math.Round(top + 52 * s), -1, true, (int)Math.Round(top + 30 * s));
                 return;
@@ -335,11 +351,11 @@ namespace WinNotch
 
             // Title, artist, album.
             int y = (int)Math.Round(top - 2 * s);
-            PutText(Fit(now.Title, fontTitle, room), fontTitle, 255, alpha, x, y + (int)Math.Round(24 * s), -1, true, y);
+            if (still) PutText(Fit(now.Title, fontTitle, room), fontTitle, 255, alpha, x, y + (int)Math.Round(24 * s), -1, true, y);
             y += (int)Math.Round(24 * s);
-            PutText(Fit(now.Artist, fontBody, room), fontBody, 205, alpha, x, y + (int)Math.Round(19 * s), -1, true, y);
+            if (still) PutText(Fit(now.Artist, fontBody, room), fontBody, 205, alpha, x, y + (int)Math.Round(19 * s), -1, true, y);
             y += (int)Math.Round(19 * s);
-            if (now.Album.Length > 0 && now.Album != now.Title)
+            if (still && now.Album.Length > 0 && now.Album != now.Title)
                 PutText(Fit(now.Album, fontLabel, room), fontLabel, 158, alpha, x, y + (int)Math.Round(16 * s), -1, true, y);
 
             // Progress: a thin bar, elapsed below left, remaining below right.
@@ -349,12 +365,16 @@ namespace WinNotch
             float fraction = timed ? (float)(now.PositionNow.TotalSeconds / duration.TotalSeconds) : 0;
             if (seeking || Now < seekShownUntil) fraction = seekFraction;
             fraction = Math.Max(0, Math.Min(1, fraction));
-            using (var track = new SolidBrush(Gray(55, alpha)))
-            using (var path = RoundRect(new RectangleF(x, barY, room, barH), barH / 2)) cg.FillPath(track, path);
-            if (timed && fraction > 0)
-                using (var fill = new SolidBrush(Dim(Color.FromArgb(235, 235, 235), alpha)))
-                using (var path = RoundRect(new RectangleF(x, barY, Math.Max(barH, room * fraction), barH), barH / 2)) cg.FillPath(fill, path);
-            if (timed)
+            if (still)
+                using (var track = new SolidBrush(Gray(55, alpha)))
+                using (var path = RoundRect(new RectangleF(x, barY, room, barH), barH / 2)) cg.FillPath(track, path);
+            if (moving && timed && fraction > 0)
+            {
+                cg.Flush(FlushIntention.Sync);
+                Native.GdiFlush();
+                FillBox(x, barY, Math.Max(barH, room * fraction), barH, barH / 2, Bgra(Dim(Color.FromArgb(235, 235, 235), alpha)));
+            }
+            if (moving && timed)
             {
                 int timesTop = (int)Math.Round(barY + barH + 4 * s), timesBottom = timesTop + (int)Math.Round(15 * s);
                 var position = TimeSpan.FromSeconds(fraction * duration.TotalSeconds);
@@ -369,10 +389,11 @@ namespace WinNotch
                 AddHit(new RectangleF(x - 6 * s, barY - 8 * s, room + 12 * s, barH + 16 * s), BeginSeek, "seek");
             }
 
+            if (!still) return;
             // Transport: large solid shapes, centered under the text.
             float controlsY = top + 112 * s, center = x + room / 2f;
             Transport(TransportKind.Previous, center - 58 * s, controlsY, 15 * s, now.CanPrevious, alpha, () => media.Previous(now.Id));
-            Transport(now.Playing ? TransportKind.Pause : TransportKind.Play, center, controlsY, 19 * s, now.CanPlayPause, alpha, () => TogglePlay(now));
+            Transport(now.Playing ? TransportKind.Pause : TransportKind.Play, center, controlsY, 19 * s, now.CanPlayPause, alpha, () => TogglePlay(NowPlaying));
             Transport(TransportKind.Next, center + 58 * s, controlsY, 15 * s, now.CanNext, alpha, () => media.Next(now.Id));
 
             // Volume, along the bottom.
@@ -409,14 +430,16 @@ namespace WinNotch
         /// a button) grows it into the full music view; see OnCardRelease.
         void DrawMediaCard(RectangleF r, float alpha)
         {
+            bool still = pass != Pass.Moving, moving = pass != Pass.Still;
             float s = scale, pad = CardPad * s;
             var now = NowPlaying;
             float cover = 34 * s, cx = r.X + pad, cy = r.Y + pad;
-            DrawCover(now, cx, cy, cover, 7 * s, alpha);
+            if (still) DrawCover(now, cx, cy, cover, 7 * s, alpha);
             // Grow button in the top right corner: one short diagonal stroke.
             float gs = 9 * s, gx = r.Right - pad - gs - 2 * s, gy = cy + 3 * s;
-            using (var pen = new Pen(Gray(150, alpha), Math.Max(1.4f, 1.6f * s)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                cg.DrawLine(pen, gx, gy + gs, gx + gs, gy);
+            if (still)
+                using (var pen = new Pen(Gray(150, alpha), Math.Max(1.4f, 1.6f * s)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    cg.DrawLine(pen, gx, gy + gs, gx + gs, gy);
             AddHit(new RectangleF(gx - 8 * s, gy - 8 * s, gs + 16 * s, gs + 16 * s), pt => ExpandMusic(), "grow");
 
             int x = (int)Math.Round(cx + cover + 9 * s), right = (int)Math.Round(gx - 8 * s);
@@ -424,7 +447,8 @@ namespace WinNotch
             bool hasTrack = now != null && now.HasTrack;
             int titleTop = (int)Math.Round(cy - 2 * s), titleBottom = titleTop + (int)Math.Round(19 * s);
             int lineBottom = titleBottom + (int)Math.Round(16 * s);
-            if (!hasTrack)
+            if (!still) { }
+            else if (!hasTrack)
             {
                 PutText(Fit(now == null ? "Nothing playing" : now.AppName, fontBody, room), fontBody, 170, alpha, x, titleBottom, -1, true, titleTop);
                 PutText(Fit("Click for the music view", fontLabel, room), fontLabel, 150, alpha, x, lineBottom, -1, true, titleBottom);
@@ -441,7 +465,8 @@ namespace WinNotch
             float controlsY = r.Bottom - pad - 9 * s;
             float stripTop = cy + cover + 6 * s, stripBottom = controlsY - 14 * s;
             var strip = new RectangleF(cx, stripTop, r.Right - pad - cx, stripBottom - stripTop);
-            if (visualizer != VisualizerStyle.Off && strip.Height >= 8 * s)
+            if (!moving) { }
+            else if (visualizer != VisualizerStyle.Off && strip.Height >= 8 * s)
                 DrawVisualizer(strip, now != null ? now.Accent : Color.White, alpha, now != null && now.Playing);
             else if (hasTrack && now.Duration > TimeSpan.Zero)
             {
@@ -452,10 +477,10 @@ namespace WinNotch
                 using (var fill = new SolidBrush(Dim(Color.FromArgb(225, 225, 225), alpha)))
                 using (var path = RoundRect(new RectangleF(strip.X, by, Math.Max(bh, strip.Width * fraction), bh), bh / 2)) cg.FillPath(fill, path);
             }
-            if (!hasTrack) return;
+            if (!hasTrack || !still) return;
             float center = r.X + r.Width / 2, spacing = Math.Min(40 * s, (r.Width - 2 * pad) / 3.2f);
             Transport(TransportKind.Previous, center - spacing, controlsY, 10 * s, now.CanPrevious, alpha, () => media.Previous(now.Id), 16);
-            Transport(now.Playing ? TransportKind.Pause : TransportKind.Play, center, controlsY, 13 * s, now.CanPlayPause, alpha, () => TogglePlay(now), 16);
+            Transport(now.Playing ? TransportKind.Pause : TransportKind.Play, center, controlsY, 13 * s, now.CanPlayPause, alpha, () => TogglePlay(NowPlaying), 16);
             Transport(TransportKind.Next, center + spacing, controlsY, 10 * s, now.CanNext, alpha, () => media.Next(now.Id), 16);
         }
 
@@ -481,12 +506,14 @@ namespace WinNotch
             // The contents, clipped to the growing card.
             cg.Flush(FlushIntention.Sync);
             cg.SetClip(card);
+            pixelClip = Rectangle.Round(card);
             Native.IntersectClipRect(contentDc, (int)Math.Floor(card.Left), (int)Math.Floor(card.Top), (int)Math.Ceiling(card.Right), (int)Math.Ceiling(card.Bottom));
             float small = alpha * Clamp01(1 - e * 2.2f), large = alpha * Clamp01((e - 0.45f) / 0.55f);
             if (small > 0.01f) DrawMediaCard(from, small);
             if (large > 0.01f) DrawMusicPanel(RectangleF.Inflate(full, -12 * s, -12 * s), large, true);
             cg.Flush(FlushIntention.Sync);
             cg.ResetClip();
+            pixelClip = Rectangle.Empty;
             Native.SelectClipRgn(contentDc, IntPtr.Zero);
         }
 
@@ -594,6 +621,7 @@ namespace WinNotch
 
         void AddHit(RectangleF rect, Action<PointF> action, string name)
         {
+            if (pass == Pass.Moving) return; // kept with the still parts
             detailHits.Add(new KeyValuePair<RectangleF, Action<PointF>>(rect, action));
             if (!Program.Debug) return;
             // Logged once per layout, so tests know where each clickable part is.

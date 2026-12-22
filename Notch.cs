@@ -42,9 +42,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyProduct("WinNotch")]
 [assembly: System.Reflection.AssemblyDescription("A notch for Windows")]
 [assembly: System.Reflection.AssemblyCopyright("MIT License")]
-[assembly: System.Reflection.AssemblyVersion("1.0.7.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.7.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.7")]
+[assembly: System.Reflection.AssemblyVersion("1.0.8.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.8.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.8")]
 
 namespace WinNotch
 {
@@ -160,6 +160,8 @@ namespace WinNotch
                 try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
                 if (Script == null) Autostart.Repair();
                 Application.EnableVisualStyles();
+                // Full garbage collections in the background, not in the middle of an animation.
+                System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
                 Application.Run(new NotchWindow());
             }
             return 0;
@@ -273,7 +275,7 @@ namespace WinNotch
         float scale = 1f;
         Rectangle screen;
         Rectangle notchRect;     // where the full notch sits, in screen pixels
-        Point origin;            // window top-left
+        Point origin;            // the canvas's top left, on the desktop
         int canvasW, canvasH;
 
         // Drawing surface: one top-down 32-bit premultiplied DIB, reused for every frame.
@@ -398,11 +400,11 @@ namespace WinNotch
             MouseUp += delegate(object s, MouseEventArgs e)
             {
                 if (e.Button == MouseButtons.Right && !dragging) menu.Show(Cursor.Position);
-                OnRelease(e);
+                OnRelease(InCanvas(e));
             };
-            MouseDown += delegate(object s, MouseEventArgs e) { OnPress(e); };
-            MouseMove += delegate(object s, MouseEventArgs e) { OnPointerMove(e); };
-            MouseWheel += delegate(object s, MouseEventArgs e) { OnTimerWheel(e); OnMixerWheel(e); OnAgentsWheel(e); OnVolumeWheel(e); };
+            MouseDown += delegate(object s, MouseEventArgs e) { OnPress(InCanvas(e)); };
+            MouseMove += delegate(object s, MouseEventArgs e) { OnPointerMove(InCanvas(e)); };
+            MouseWheel += delegate(object s, MouseEventArgs e) { e = InCanvas(e); OnTimerWheel(e); OnMixerWheel(e); OnAgentsWheel(e); OnVolumeWheel(e); };
 
             SystemEvents.DisplaySettingsChanged += delegate { MoveToDisplay(displayName, false); };
             menu.Opening += delegate { RefreshDisplayMenu(); };
@@ -411,14 +413,33 @@ namespace WinNotch
         /// Once a second: readings, history, the charger, and a redraw while open.
         const Item UsageItems = Item.CodexWeek | Item.ClaudeWeek | Item.GeminiWeek;
 
+        /// The readings are taken in the background: asking for the network adapters and every
+        /// process takes 10 to 100 ms, and the frames waited for it, once a second.
         void MetricsTick()
         {
-            SampleMetrics();
+            if (Interlocked.Exchange(ref sampling, 1) == 1) return; // the last ones are still coming
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    SampleMetrics();
+                    // Worked out every second, open or not, so the 5- and 15-minute charts record what
+                    // really happened (reading it only while open left the last rate repeating).
+                    if (frames.Running) frames.Read(AppProcesses(), out fps, out fpsLow);
+                }
+                catch (Exception e) { Program.Log("metrics: " + e.Message); }
+                try { BeginInvoke((Action)TakeMetrics); }
+                catch (InvalidOperationException) { } // closing
+                finally { Interlocked.Exchange(ref sampling, 0); }
+            });
+        }
+
+        int sampling;
+
+        void TakeMetrics()
+        {
             if ((shown & UsageItems) != 0) AgentUsage.Refresh(30); // files on disk: twice a minute is plenty
             if ((shown & Item.ClaudeWeek) != 0) AgentUsage.Ask(false); // every few minutes
-            // Worked out every second, open or not, so the 5- and 15-minute charts record what
-            // really happened (reading it only while open left the last rate repeating).
-            if (frames.Running) frames.Read(AppProcesses(), out fps, out fpsLow);
             if (Program.Script != null && frames.Running)
             {
                 // Playing a script: a game holding a steady 60.
@@ -436,7 +457,9 @@ namespace WinNotch
                 SaveSnapshot(Program.SnapshotPath);
                 Application.Exit();
             }
-            if (p > 0.5 && !animating) Render();
+            if (p <= 0.5) return;
+            MarkDirty();
+            RedrawSoon();
         }
 
         double lastPollAt, lastMetricsAt;
@@ -476,6 +499,8 @@ namespace WinNotch
         void Spent(int what, long since)
         {
             if (!Program.Debug) return;
+            double once = (Stopwatch.GetTimestamp() - since) * 1000.0 / Stopwatch.Frequency;
+            if (once > 4) Program.Log(string.Format(English, "ui busy: {0} took {1:F1} ms", what == 0 ? "poll" : what == 1 ? "metrics" : "window event", once));
             spentTicks[what] += Stopwatch.GetTimestamp() - since;
             spentCalls[what]++;
             if (spentSince < 0) spentSince = Now;
@@ -509,7 +534,7 @@ namespace WinNotch
             lastCoverageCheck = Now;
             target = p = WantNotch() ? 1 : 0;
             Program.Log("start: mode=" + mode + " screen=" + screen +" scale=" + scale + " notch=" + notchRect + " covered=" + covered + " by " + coveredBy);
-            Render();
+            RenderAll();
             if (Program.Debug)
             {
                 var layout = new StringBuilder("layout: canvas " + canvasW + ", center " + canvasW / 2);
@@ -520,6 +545,9 @@ namespace WinNotch
             var frameThread = new Thread(FrameLoop);
             frameThread.IsBackground = true;
             frameThread.Name = "WinNotch frames";
+            // Busy programs shouldn't hold the animations up (they take a small part of one core).
+            frameThread.Priority = Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
+            Native.KeepFast();
             frameThread.Start();
 
             InstallHooks();
@@ -533,6 +561,7 @@ namespace WinNotch
             if (Program.Tour != null) StartTour(Program.Tour);
             if (Program.Script != null) StartScript();
             if (Program.OpenSettingsPage != null) OpenSettings(Program.OpenSettingsPage);
+            GetReady();
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
@@ -580,7 +609,7 @@ namespace WinNotch
             CheckCoverage();
             target = p = WantNotch() ? 1 : 0;
             v = 0;
-            Render();
+            RenderAll();
             Program.Log("display: " + screen + " scale=" + scale);
         }
 
@@ -598,7 +627,7 @@ namespace WinNotch
             // Room for the tallest page (a full agents list or mixer), its rounded bottom and its shadow.
             float tallest = Math.Max(Math.Max(ExpandedH, MusicH), Math.Max(AgentsMostH, 8 + (1 + MixerRowsMost) * MixerRowH + 10));
             canvasH = (int)Math.Ceiling((2 * RowHeight + tallest + IslandH + 8 + ShadowPad) * displayScale);
-            canvasW = 0;
+            canvasW = viewW = viewH = 0;
             groupX.Clear(); // pixel positions from another scale; they re-seed in place
             clockX = float.NaN;
             UpdateTargetWidth();
@@ -679,22 +708,48 @@ namespace WinNotch
             if (IsHandleCreated && rowsOut != Rows) StartAnimation(); // the second row comes or goes
         }
 
-        /// The window (and its drawing buffers) is as wide as the widest shape it may draw, plus
-        /// spring overshoot and shadow: it grows before a wider shape animates in, and shrinks
-        /// once things settle. Every pixel of it is pushed each frame, so smaller is cheaper.
+        /// The drawing buffers are as wide as the widest page needs, plus spring overshoot and
+        /// shadow, so opening one never has to make new ones (which takes a frame or two). The
+        /// window shows the middle of them, as much as the widest shape it may draw next: it
+        /// grows before a wider one animates in, and shrinks once things settle. All of it is
+        /// pushed each frame, so smaller is cheaper.
         void SizeCanvas(bool allowShrink)
         {
             float extra = (detailWTarget - headerWTarget) * (float)Math.Max(dp, dTarget);
             float widest = Math.Max(notchWTarget, notchW) + Math.Max(0, extra);
-            int needed = Math.Min(screen.Width, (int)Math.Ceiling((widest * 1.08f + 2 * ShadowPad) * scale));
-            if (needed <= canvasW && (!allowShrink || needed > canvasW - 64)) return;
-            canvasW = needed;
-            origin = new Point(screen.X + (screen.Width - canvasW) / 2, screen.Y);
+            int needed = WidthFor(widest);
+            float most = Math.Max(Math.Max(widest, headerWTarget), Math.Max(MusicVisW, Math.Max(detailWTarget, Math.Max(TimerW, Math.Max(MixerW, Math.Max(AgentsW, ShelfW))))));
+            int room = Math.Max(needed, WidthFor(Math.Min(most, maxNotchW)));
+            if (room > canvasW)
+            {
+                canvasW = room;
+                origin = new Point(screen.X + (screen.Width - canvasW) / 2, screen.Y);
+                viewW = 0;
+                if (gfx != null) CreateSurface();
+            }
+            // The header alone, with room for the island under it, or a page.
+            bool page = dTarget > 0.5 || dp > 0.001;
+            int tall = page ? canvasH : Math.Min(canvasH, (int)Math.Ceiling((Math.Max(Rows, rowsOut) * RowHeight + IslandH + 8 + ShadowPad) * displayScale));
+            if (tall > viewH || (allowShrink && tall < viewH)) viewH = tall;
+            if (needed > viewW || (allowShrink && needed < viewW - 64)) viewW = needed;
+            viewX = (canvasW - viewW) / 2;
             // Once the window exists, it's never moved or resized on its own: the next frame's
             // UpdateLayeredWindow sets position, size and pixels in one go. Moving it here first
             // showed the old, narrower frame at the new, further-left position for a frame or two.
-            if (!IsHandleCreated) Bounds = new Rectangle(origin, new Size(canvasW, canvasH));
-            if (gfx != null) CreateSurface();
+            if (!IsHandleCreated) Bounds = new Rectangle(origin.X + viewX, origin.Y, viewW, viewH);
+        }
+
+        int WidthFor(float shape)
+        {
+            return Math.Min(screen.Width, (int)Math.Ceiling((shape * 1.08f + 2 * ShadowPad) * scale));
+        }
+
+        int viewX, viewW, viewH; // the part of the canvas the window shows, from its top
+
+        /// The mouse's place in the window, in the canvas.
+        MouseEventArgs InCanvas(MouseEventArgs e)
+        {
+            return new MouseEventArgs(e.Button, e.Clicks, e.X + viewX, e.Y, e.Delta);
         }
 
         internal void ToggleItem(Item item)
@@ -739,10 +794,10 @@ namespace WinNotch
             familyPid = appPid;
             familyTime = Now;
 
-            family = new System.Collections.Generic.HashSet<int> { appPid };
+            var found = new System.Collections.Generic.HashSet<int> { appPid }; // the field, once it's whole: this runs in the background
             var children = new System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<int>>();
             IntPtr snapshot = Native.CreateToolhelp32Snapshot(2, 0); // TH32CS_SNAPPROCESS
-            if (snapshot == new IntPtr(-1)) return family;
+            if (snapshot == new IntPtr(-1)) return family = found;
             try
             {
                 var entry = new Native.PROCESSENTRY32();
@@ -759,14 +814,14 @@ namespace WinNotch
 
             var queue = new System.Collections.Generic.Queue<int>();
             queue.Enqueue(appPid);
-            while (queue.Count > 0 && family.Count < 256)
+            while (queue.Count > 0 && found.Count < 256)
             {
                 System.Collections.Generic.List<int> list;
                 if (!children.TryGetValue(queue.Dequeue(), out list)) continue;
                 foreach (int child in list)
-                    if (family.Add(child)) queue.Enqueue(child);
+                    if (found.Add(child)) queue.Enqueue(child);
             }
-            return family;
+            return family = found;
         }
 
 
@@ -859,10 +914,12 @@ namespace WinNotch
             cg.SmoothingMode = SmoothingMode.AntiAlias;
             cg.PixelOffsetMode = PixelOffsetMode.HighQuality;
             if (row.Length < canvasW) row = new int[canvasW];
+            CreateLayers();
         }
 
         void DestroySurface()
         {
+            DestroyLayers();
             if (cg != null) { cg.Dispose(); cg = null; }
             if (contentBmp != null) { contentBmp.Dispose(); contentBmp = null; }
             if (contentDc != IntPtr.Zero)
@@ -907,6 +964,7 @@ namespace WinNotch
 
         void StartAnimation()
         {
+            MarkDirty(); // whatever it's for has changed something
             if (animating) return;
             lastTick = Now;
             animStart = lastTick;
@@ -1182,10 +1240,11 @@ namespace WinNotch
 
         void FrameLoop()
         {
+            Native.KeepFast();
             while (true)
             {
                 frameSignal.WaitOne();
-                while (animating)
+                while (animating || redraw || liveFrames || stepping)
                 {
                     // Blocks until the compositor's next frame: vsync pacing at the display's rate.
                     if (Native.DwmFlush() != 0) Thread.Sleep(4);
@@ -1193,8 +1252,10 @@ namespace WinNotch
                     // input. A frame that takes longer than the display's had the next one waiting
                     // the moment it ended, so input never got a turn: a drag's button release
                     // stayed in the queue, and the drag, and the animation with it, never ended.
-                    // So the next is asked for only once the last has been drawn for a moment.
-                    if (Stopwatch.GetTimestamp() - Interlocked.Read(ref frameDone) < Stopwatch.Frequency / 1000) continue;
+                    // So the next is asked for only once the last has been drawn for a moment (and
+                    // then at once: waiting for the display again would halve the rate).
+                    while (Interlocked.CompareExchange(ref frameQueued, 0, 0) == 1) if (!frameEnded.WaitOne(500)) break;
+                    while (Stopwatch.GetTimestamp() - Interlocked.Read(ref frameDone) < Stopwatch.Frequency * 7 / 10000) Thread.SpinWait(50);
                     if (Interlocked.Exchange(ref frameQueued, 1) == 0)
                     {
                         try { BeginInvoke(frameAction); }
@@ -1211,14 +1272,30 @@ namespace WinNotch
             {
                 Interlocked.Exchange(ref frameDone, Stopwatch.GetTimestamp());
                 Interlocked.Exchange(ref frameQueued, 0);
+                frameEnded.Set();
             }
         }
 
+        readonly AutoResetEvent frameEnded = new AutoResetEvent(false);
+
         void DrawFrame()
         {
-            if (!animating) return;
+            long began = Stopwatch.GetTimestamp();
             CatchUpTimers();
-            if (!animating) return;
+            Took("(timers)", began);
+            long step = Stopwatch.GetTimestamp();
+            if (liveFrames) StepMedia();
+            if (stepping) StepOthers();
+            Took("(media)", step);
+            if (!animating)
+            {
+                if (!redraw && !liveFrames) return;
+                redraw = false;
+                RenderNow();
+                if (Program.Debug) FrameTiming(began, !liveFrames);
+                return;
+            }
+            redraw = false;
 
             double now = Now;
             double dt = Math.Min(now - lastTick, 1 / 30.0);
@@ -1283,6 +1360,7 @@ namespace WinNotch
             bool expandSettled = StepExpand(dt);
             bool peekSettled = StepPeek(dt);
             bool growSettled = StepTimerGrow(dt) & StepMixer(dt) & StepAgents(dt);
+            if (!growSettled && pageLayer != null) pageLayer.Dirty = true;
             bool settled = widthSettled && layoutSettled && detailSettled && activitySettled && expandSettled && peekSettled && growSettled && !dragging
                 && Math.Abs(p - target) < 0.0004 && Math.Abs(v) < 0.004;
             if (settled)
@@ -1297,9 +1375,10 @@ namespace WinNotch
                     p, notchW, notchWTarget, activityMix, Lerp(BumpW, notchW, (float)p)));
 
             long before = Stopwatch.GetTimestamp();
-            Render();
+            RenderNow();
             renderTime += (Stopwatch.GetTimestamp() - before) / (double)Stopwatch.Frequency;
             animFrames++;
+            if (Program.Debug) FrameTiming(began, settled);
 
             if (settled)
             {
@@ -1308,6 +1387,58 @@ namespace WinNotch
                 Program.Log(string.Format(English, "anim to {0}: {1} frames in {2:F3}s = {3:F0} fps, render {4:F2} ms/frame",
                     target > 0.5 ? "notch" : "bump", animFrames, span, animFrames / Math.Max(span, 1e-6), renderTime * 1000 / Math.Max(animFrames, 1)));
             }
+        }
+
+        long lastFrameAt;
+        double timingSince = -1, slowestFrame, longestGap, frameTime;
+        int timedFrames, lateFrames;
+
+        /// --debug: how evenly the frames come, a line for each second or animation: how long the
+        /// slowest took, the longest wait between two, and how many the display went without.
+        void FrameTiming(long began, bool last)
+        {
+            double ms = 1000.0 / Stopwatch.Frequency;
+            long now = Stopwatch.GetTimestamp();
+            double took = (now - began) * ms, gap = lastFrameAt == 0 ? 0 : (now - lastFrameAt) * ms;
+            lastFrameAt = last ? 0 : now;
+            if (timingSince < 0) timingSince = Now;
+            timedFrames++;
+            frameTime += took;
+            slowestFrame = Math.Max(slowestFrame, took);
+            longestGap = Math.Max(longestGap, gap);
+            if (gap > 25) Program.Log(string.Format(English, "gap: {0:F1} ms", gap));
+            if (gap > 1500.0 / 165) lateFrames++;
+            if (took > 6) Program.Log(string.Format(English, "slow frame: {0:F1} ms{1}", took, frameParts));
+            frameParts.Clear();
+            if (!last && Now - timingSince < 1) return;
+            Program.Log(string.Format(English, "smooth: {0} {1} frames, {2:F2} ms each, slowest {3:F1}, longest gap {4:F1}, late {5}, gc {6}",
+                dTarget > 0.5 ? detailPage.ToString() : "header", timedFrames, frameTime / timedFrames, slowestFrame, longestGap, lateFrames, GC.CollectionCount(0) + "/" + GC.CollectionCount(1) + "/" + GC.CollectionCount(2)) + TookText(timedFrames));
+            timingSince = -1;
+            slowestFrame = longestGap = frameTime = 0;
+            timedFrames = lateFrames = 0;
+        }
+
+        readonly System.Collections.Generic.SortedDictionary<string, long> took = new System.Collections.Generic.SortedDictionary<string, long>();
+
+        /// --debug: time spent on a part of the frames, for the lines above.
+        void Took(string part, long since)
+        {
+            if (!Program.Debug) return;
+            double ms = (Stopwatch.GetTimestamp() - since) * 1000.0 / Stopwatch.Frequency;
+            if (ms > 1) frameParts.Append(string.Format(English, ", {0} {1:F1}", part, ms));
+            long before;
+            took.TryGetValue(part, out before);
+            took[part] = before + Stopwatch.GetTimestamp() - since;
+        }
+
+        readonly StringBuilder frameParts = new StringBuilder(); // this frame's, over 1 ms
+
+        string TookText(int count)
+        {
+            var text = new StringBuilder();
+            foreach (var pair in took) text.Append(string.Format(English, ", {0} {1:F2}", pair.Key, pair.Value * 1000.0 / Stopwatch.Frequency / count));
+            took.Clear();
+            return text.ToString();
         }
 
         void StartDemo()
@@ -1492,9 +1623,10 @@ namespace WinNotch
 
         // MARK: Drawing
 
-        void Render()
+        void RenderNow()
         {
             if (!IsHandleCreated || gfx == null) return;
+            redrewOne = partsLeft = false;
             var g = gfx;
             float s = scale;
             float q = (float)p, dq = (float)dp;
@@ -1534,8 +1666,13 @@ namespace WinNotch
                 if (shapeKey != lastShapeKey)
                 {
                     lastShapeKey = shapeKey;
-                    g.Clear(Color.Transparent);
-                    if (shadow > 0) DrawShadow(g, path, shadow);
+                    g.Flush(FlushIntention.Sync);
+                    ClearSurface();
+                    if (shadow > 0)
+                    {
+                        DrawShadow(x0, w, 0, h, rt, rb, shadow);
+                        if (!island.IsEmpty) DrawShadow(island.X, island.Width, island.Y, island.Height, irt, irb, shadow);
+                    }
                     using (var fill = new SolidBrush(background)) g.FillPath(fill, path);
                     if (islandPath != null && islandBackground != background)
                         using (var fill = new SolidBrush(islandBackground)) g.FillPath(fill, islandPath);
@@ -1550,9 +1687,17 @@ namespace WinNotch
                 if (content > 0) DrawContent(x0, w, h, rt, rb, content, dq);
                 t2 = Stopwatch.GetTimestamp();
             }
+            Took("shape", Stopwatch.GetTimestamp() - (t1 - t0));
+            long pushing = Stopwatch.GetTimestamp();
             Push();
+            Took("push", pushing);
+            if (partsLeft) RedrawSoon();
             long t3 = Stopwatch.GetTimestamp();
-            if (Program.Debug) { RenderTiming(t1 - t0, t2 - t1, t3 - t2); DumpLayout(); }
+            if (Program.Debug)
+            {
+                RenderTiming(t1 - t0, t2 - t1, t3 - t2);
+                if (Program.Script == null) DumpLayout();
+            }
         }
 
         RectangleF shapeNow; // this frame's shape between its top corners, in canvas pixels
@@ -1581,33 +1726,6 @@ namespace WinNotch
             DrawActivity(left, right, (int)Math.Round(IslandH * s), a);
             cg.TranslateTransform(0, -top);
             rowOffset = 0;
-        }
-
-        /// Copies the content buffer into the window surface with full alpha (it's solid black
-        /// underneath), row by row between a shape's straight sides, narrowing through its bottom
-        /// corners.
-        void CopyContent(float x0, float w, float top, float h, float rt, float rb)
-        {
-            float cornerTop = h - rb;
-            int rows = (int)Math.Floor(h), y0 = (int)Math.Round(top);
-            for (int y = 0; y < rows; y++)
-            {
-                float inset = 0;
-                if (y + 1 > cornerTop)
-                {
-                    float dy = y + 1 - cornerTop;
-                    if (dy >= rb) continue;
-                    inset = rb - (float)Math.Sqrt(rb * rb - dy * dy);
-                }
-                int from = Math.Max(0, (int)Math.Ceiling(x0 + rt + inset));
-                int to = Math.Min(canvasW, (int)Math.Floor(x0 + w - rt - inset));
-                int width = to - from;
-                if (width <= 0 || y0 + y >= canvasH) continue;
-                long offset = ((long)(y0 + y) * canvasW + from) * 4;
-                Marshal.Copy(new IntPtr(contentBits.ToInt64() + offset), row, 0, width);
-                for (int i = 0; i < width; i++) row[i] |= unchecked((int)0xFF000000);
-                Marshal.Copy(row, 0, new IntPtr(dibBits.ToInt64() + offset), width);
-            }
         }
 
         long[] renderTicks = new long[3];
@@ -1653,21 +1771,6 @@ namespace WinNotch
                 x0 + 2f / 3f * (cx - x0), y0 + 2f / 3f * (cy - y0),
                 x1 + 2f / 3f * (cx - x1), y1 + 2f / 3f * (cy - y1),
                 x1, y1);
-        }
-
-        void DrawShadow(Graphics g, GraphicsPath path, float amount)
-        {
-            var state = g.Save();
-            g.TranslateTransform(0, 3 * scale);
-            for (int i = 9; i >= 1; i--)
-            {
-                using (var pen = new Pen(Color.FromArgb((int)(4 * amount), 0, 0, 0), i * 2.6f * scale))
-                {
-                    pen.LineJoin = LineJoin.Round;
-                    g.DrawPath(pen, path);
-                }
-            }
-            g.Restore(state);
         }
 
         // Meters in the open notch, in DIPs.
@@ -1951,6 +2054,19 @@ namespace WinNotch
             UpdateLayout();
             int center = (int)Math.Round(canvasW / 2f);
 
+            // The cards (or the music view) fade in as the detail opens, and out as it closes,
+            // revealed and covered by the shape.
+            visualizerDrawn = false;
+            long part = Stopwatch.GetTimestamp();
+            DrawPage(alpha * Smooth(Clamp01((dq - 0.12f) / 0.6f)));
+            if (!island.IsEmpty)
+            {
+                // The page ends where the shape does; what hangs below it is the island's.
+                using (var under = new SolidBrush(IslandBackground())) cg.FillRectangle(under, island.X, h, island.Width, island.Bottom - h);
+            }
+            Took("page", part);
+            part = Stopwatch.GetTimestamp();
+
             // The usual header and a live activity take turns: the outgoing one fades out over the
             // first half of the switch, the incoming one fades in over the second half, and only
             // once the shape is near its new width. Fading both at once while the width moved
@@ -1964,15 +2080,7 @@ namespace WinNotch
             float activityAlpha = alpha * Clamp01(2 * activityMix - 1) * (towardActivity ? settled : 1);
             if (header > 0.01f)
             {
-                foreach (var pair in groupX)
-                {
-                    if (lift > 0 && pair.Key == dragGroup) continue;
-                    SetRowOffset(pair.Key);
-                    DrawGroup(pair.Key, center + (int)Math.Round(pair.Value), bottom, header, true);
-                    ClearRowOffset();
-                }
-                if (Shows(Item.Clock))
-                    DrawClock(center + (int)Math.Round(clockX), bottom, header);
+                DrawHeader(center, bottom, header);
                 // At the open shape's ends (like the groups, laid out open and revealed by the
                 // shape), not the moving edge: shrinking, they slid over the outer groups.
                 float openW = (notchW + (detailWTarget - headerWTarget) * (float)dp) * s, openX = (canvasW - openW) / 2f;
@@ -2013,32 +2121,15 @@ namespace WinNotch
                 ClearRowOffset();
             }
 
-            // The cards (or the music view) fade in as the detail opens, and out as it closes,
-            // revealed and covered by the shape.
-            float cards = alpha * Smooth(Clamp01((dq - 0.12f) / 0.6f));
-            detailHits.Clear(); // what's drawn records its clickable parts
-            detailHitNames.Clear();
-            visualizerDrawn = false;
-            if (cards > 0)
-            {
-                // Laid out at the open size, so nothing slides while the shape grows or shrinks:
-                // it's revealed (the copy below clips it to the shape).
-                float fullW = detailWTarget * s, fullX0 = (canvasW - fullW) / 2f;
-                float fullH = (NotchH + DetailHeight) * s, fullRt = NotchTop * s;
-                if (detailPage == DetailPage.Shelf) DrawShelf(fullX0, fullW, fullH, fullRt, cards);
-                else if (detailPage == DetailPage.Timer) DrawTimer(fullX0, fullW, fullH, fullRt, cards);
-                else if (detailPage == DetailPage.Mixer) DrawMixer(fullX0, fullW, fullH, fullRt, cards);
-                else if (detailPage == DetailPage.Agents) DrawAgents(fullX0, fullW, fullH, fullRt, cards);
-                else if (detailPage == DetailPage.Music) DrawMusicView(fullX0, fullW, fullH, fullRt, cards);
-                else DrawDetail(fullX0, fullW, fullH, fullRt, cards);
-            }
-
             // Copy into the window surface with full alpha (it's solid black notch underneath),
             // row by row between the straight sides, narrowing through the bottom corners.
+            Took("header", part);
+            part = Stopwatch.GetTimestamp();
             cg.Flush(FlushIntention.Sync);
             Native.GdiFlush();
             CopyContent(x0, w, 0, h, rt, rb);
             if (!island.IsEmpty) CopyContent(island.X, island.Width, island.Y, island.Height, islandRt, islandRb);
+            Took("copy", part);
         }
 
         void SetRowOffset(Group group)
@@ -2648,13 +2739,13 @@ namespace WinNotch
 
         void Push()
         {
-            var size = new Native.SIZE(canvasW, canvasH);
-            var src = new Native.POINT(0, 0);
-            var dst = new Native.POINT(origin.X, origin.Y);
+            var size = new Native.SIZE(viewW, viewH);
+            var src = new Native.POINT(viewX, 0);
+            var dst = new Native.POINT(origin.X + viewX, origin.Y);
             var blend = new Native.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = WindowAlpha, AlphaFormat = 1 };
             Native.UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
             if (Program.RecordDir != null) CaptureFrame();
-            if (Program.ScriptOut != null) ScriptFrame();
+            if (Program.ScriptOut != null && scriptFilm) ScriptFrame();
         }
 
         // MARK: Menu
@@ -2902,7 +2993,7 @@ namespace WinNotch
         /// Saves the notch as drawn (shadow included, nothing behind it) and exits.
         void SaveSnapshot(string path)
         {
-            Render();
+            RenderAll();
             float s = scale;
             int w = (int)Math.Ceiling((notchW + (detailWTarget - headerWTarget) * (float)dp) * s);
             int h = (int)Math.Ceiling((OpenH + DetailHeight * (float)dp) * s + (island.IsEmpty ? 0 : island.Height));
@@ -2922,6 +3013,7 @@ namespace WinNotch
         {
             if (settingsWindow == null || settingsWindow.IsDisposed) settingsWindow = new SettingsWindow(this);
             if (page != null) settingsWindow.ShowPage(page);
+            if (!settingsWindow.Visible) settingsWindow.CenterOn(Screen.FromPoint(Control.MousePosition));
             settingsWindow.Show();
             if (settingsWindow.WindowState == FormWindowState.Minimized) settingsWindow.WindowState = FormWindowState.Normal;
             settingsWindow.Activate();
@@ -3019,6 +3111,20 @@ namespace WinNotch
         public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
         public delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct THREAD_POWER_THROTTLING_STATE { public uint Version, ControlMask, StateMask; }
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
+        [DllImport("kernel32.dll")] static extern bool SetThreadInformation(IntPtr thread, int kind, ref THREAD_POWER_THROTTLING_STATE info, int size);
+
+        /// The notch never has the focus, so Windows 11 takes it for a program in the background
+        /// and runs it slower, to save power. Not this thread, please (it only runs for frames).
+        public static void KeepFast()
+        {
+            var state = new THREAD_POWER_THROTTLING_STATE { Version = 1, ControlMask = 1 }; // THREAD_POWER_THROTTLING_EXECUTION_SPEED: off
+            try { SetThreadInformation(GetCurrentThread(), 3, ref state, 12); } // ThreadPowerThrottling
+            catch (EntryPointNotFoundException) { } // before Windows 10 1709
+        }
+
         [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
         [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
         [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
@@ -3074,6 +3180,9 @@ namespace WinNotch
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int command);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("gdi32.dll")] public static extern int IntersectClipRect(IntPtr hdc, int left, int top, int right, int bottom);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int w, int h);
+        [DllImport("gdi32.dll")] public static extern bool PatBlt(IntPtr hdc, int x, int y, int w, int h, int rop);
+        [DllImport("msimg32.dll")] public static extern bool AlphaBlend(IntPtr hdc, int x, int y, int w, int h, IntPtr from, int fromX, int fromY, int fromW, int fromH, BLENDFUNCTION blend);
         [DllImport("gdi32.dll")] public static extern int SelectClipRgn(IntPtr hdc, IntPtr region);
         [DllImport("gdi32.dll")] public static extern int SaveDC(IntPtr hdc);
         [DllImport("gdi32.dll")] public static extern bool RestoreDC(IntPtr hdc, int saved);

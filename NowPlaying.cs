@@ -101,7 +101,7 @@ namespace WinNotch
             mediaPrimed = true;
             UpdateLyrics();
             if (seeking) return;
-            if (p > 0.5 && !animating) Render();
+            if (p > 0.5) Render();
         }
 
         // MARK: Animation
@@ -137,14 +137,32 @@ namespace WinNotch
         {
             bool needed = MediaAnimating();
             if (!needed && spectrum.Running) spectrum.Stop();
-            // The visualizer moves at 60 fps; the rest is fine at 30.
-            int interval = needed && (visualizerDrawn || ImmersiveUp) && visualizer != VisualizerStyle.Off ? 16 : 33;
+            // The visualizer moves with every frame the display shows; the rest is fine at 30 fps.
+            bool live = needed && visualizerDrawn && !ImmersiveUp && visualizer != VisualizerStyle.Off;
+            if (live != liveFrames)
+            {
+                liveFrames = live;
+                if (live) frameSignal.Set();
+            }
+            if (live) needed = false;
+            int interval = ImmersiveUp ? 16 : 33;
             if (mediaTimer.Interval != interval) mediaTimer.Interval = interval;
             if (needed != mediaTimer.Enabled) mediaTimer.Enabled = needed;
         }
 
+        double lastMediaStep;
+
         void MediaFrame()
         {
+            StepMedia();
+            RedrawSoon();
+        }
+
+        void StepMedia()
+        {
+            double dt = Math.Max(0, Math.Min(0.1, Now - lastMediaStep));
+            lastMediaStep = Now;
+            float quick = 1 - (float)Math.Pow(1 - 0.55, dt * 30), slow = 1 - (float)Math.Pow(1 - 0.18, dt * 30);
             // Level bars follow the output's peak: quick up, slower down.
             var now = NowPlaying;
             bool playing = now != null && now.Playing;
@@ -153,12 +171,11 @@ namespace WinNotch
             {
                 double wobble = 0.55 + 0.45 * Math.Sin(Now * (6.1 + i * 2.3) + i * 1.7);
                 float goal = playing ? (float)Math.Min(1, Math.Pow(peak, 0.6) * wobble * 1.25) : 0;
-                float k = goal > levels[i] ? 0.55f : 0.18f;
+                float k = goal > levels[i] ? quick : slow;
                 levels[i] += (goal - levels[i]) * k;
             }
-            StepVisualizer(playing);
+            StepVisualizer(playing, dt);
             PumpImmersive();
-            if (!animating) Render();
         }
 
         // MARK: Header item
@@ -273,11 +290,8 @@ namespace WinNotch
 
             // Fade the cut edges into the background (within the capsule's height).
             int fade = (int)Math.Round(14 * s), top = (int)Math.Ceiling(CapsuleInset * s) + 1, height = bottom - 2 * top;
-            using (var right = new LinearGradientBrush(new Rectangle(x + slot - fade, 0, fade + 1, bottom), Color.FromArgb(0, background), background, LinearGradientMode.Horizontal))
-                cg.FillRectangle(right, x + slot - fade, top, fade, height);
-            if (offset > 0)
-                using (var left = new LinearGradientBrush(new Rectangle(x - 1, 0, fade + 1, bottom), background, Color.FromArgb(0, background), LinearGradientMode.Horizontal))
-                    cg.FillRectangle(left, x, top, fade, height);
+            FadeEdge(x + slot - fade, top + rowOffset, fade, height, background, false);
+            if (offset > 0) FadeEdge(x, top + rowOffset, fade, height, background, true);
         }
 
         void DrawLevels(float x, float bottom, float width, float height, Color color, float alpha, bool playing, float top = 0)
@@ -285,13 +299,14 @@ namespace WinNotch
             float s = scale;
             float barW = Math.Max(2, (float)Math.Round(2.6 * s)), gap = (width - 4 * barW) / 3;
             float min = Math.Max(2, (float)Math.Round(2.5 * s));
-            using (var brush = new SolidBrush(Dim(playing ? color : Color.FromArgb(120, 120, 120), alpha)))
-                for (int i = 0; i < 4; i++)
-                {
-                    float h = min + (height - min) * Math.Max(0, Math.Min(1, levels[i]));
-                    using (var path = RoundRect(new RectangleF(x + i * (barW + gap), top + (bottom - top - h) / 2f, barW, h), barW / 2))
-                        cg.FillPath(brush, path);
-                }
+            cg.Flush(FlushIntention.Sync);
+            Native.GdiFlush();
+            uint ink = Bgra(Dim(playing ? color : Color.FromArgb(120, 120, 120), alpha));
+            for (int i = 0; i < 4; i++)
+            {
+                float h = min + (height - min) * Math.Max(0, Math.Min(1, levels[i]));
+                FillBox(x + i * (barW + gap), rowOffset + top + (bottom - top - h) / 2f, barW, h, barW / 2, ink);
+            }
         }
 
         /// The cover in a rounded square, or a music note when there's none.

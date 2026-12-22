@@ -16,6 +16,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace WinNotch
@@ -50,7 +51,7 @@ namespace WinNotch
 
         void NewTerminal()
         {
-            terminal = new QuickTerminal();
+            terminal = new QuickTerminal(this);
             terminal.Hidden += () =>
             {
                 terminalOpen = false;
@@ -76,7 +77,9 @@ namespace WinNotch
         readonly Label prompt;
         readonly TextBox input;
         readonly Panel inputBar;
-        readonly Timer fade = new Timer { Interval = 15 };
+        readonly NotchWindow notch;
+        bool fading;
+        Task<Process> starting; // PowerShell, being started in the background
         readonly List<string> history = new List<string>();
         int historyIndex;
         Process shell;
@@ -85,8 +88,9 @@ namespace WinNotch
         bool busy;
         float dpi = 1;
 
-        public QuickTerminal()
+        public QuickTerminal(NotchWindow notch)
         {
+            this.notch = notch;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
@@ -123,11 +127,6 @@ namespace WinNotch
                 }
                 HideTerminal();
             };
-            fade.Tick += delegate
-            {
-                Opacity = Math.Min(1, Opacity + 0.2);
-                if (Opacity >= 1) fade.Stop();
-            };
         }
 
         protected override CreateParams CreateParams
@@ -152,7 +151,15 @@ namespace WinNotch
             Native.SetWindowTheme(output.Handle, "DarkMode_Explorer", null);
         }
 
-        internal void ShowTerminal(Rectangle bounds, float scale, bool activate = true)
+        /// Everything but showing it, ahead of time.
+        internal void MakeReady(float scale)
+        {
+            Fit(scale);
+            Opacity = 0; // it fades in
+            var handles = new[] { Handle, output.Handle, inputBar.Handle, input.Handle, prompt.Handle };
+        }
+
+        void Fit(float scale)
         {
             if (scale != dpi || output.Font == null || output.Font.Size != 13 * scale)
             {
@@ -162,6 +169,11 @@ namespace WinNotch
                 Padding = new Padding((int)Math.Round(14 * scale), (int)Math.Round(12 * scale), (int)Math.Round(10 * scale), (int)Math.Round(10 * scale));
                 inputBar.Height = (int)Math.Round(26 * scale);
             }
+        }
+
+        internal void ShowTerminal(Rectangle bounds, float scale, bool activate = true)
+        {
+            Fit(scale);
             Bounds = bounds;
             LayoutInput();
             if (activate)
@@ -170,14 +182,24 @@ namespace WinNotch
                 if (!Visible) Show();
                 Activate();
                 input.Focus();
-                fade.Start();
+                if (!fading) notch.EachFrame(FadeIn);
+                fading = true;
             }
-            if (shell == null || shell.HasExited) StartShell();
+            if (starting == null && (shell == null || shell.HasExited)) StartShellSoon();
+        }
+
+        /// In 80 ms, a step for each frame the display shows.
+        bool FadeIn(double dt)
+        {
+            if (!fading || IsDisposed) return false;
+            Opacity = Math.Min(1, Opacity + dt / 0.08);
+            fading = Opacity < 1;
+            return fading;
         }
 
         internal void HideTerminal()
         {
-            fade.Stop();
+            fading = false;
             Hide();
             if (Hidden != null) Hidden();
         }
@@ -252,6 +274,22 @@ namespace WinNotch
         void StartShell()
         {
             StopShell();
+            string from = folder;
+            starting = Task.Run(() => Launch(from));
+            TakeShell();
+        }
+
+        /// Without waiting for it: starting a process takes a few frames.
+        void StartShellSoon()
+        {
+            StopShell();
+            string from = folder;
+            starting = Task.Run(() => Launch(from));
+            starting.ContinueWith(task => Post(() => { if (starting == task) TakeShell(); }));
+        }
+
+        static Process Launch(string folder)
+        {
             // The console's code page both ways, so native programs' output (ipconfig in Chinese)
             // comes through as it would in a console window.
             var encoding = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
@@ -261,9 +299,18 @@ namespace WinNotch
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = encoding, StandardErrorEncoding = encoding,
             };
+            return Process.Start(info);
+        }
+
+        /// The session that was being started is the one to talk to (waits for it if need be).
+        void TakeShell()
+        {
+            if (starting == null) return;
+            var task = starting;
+            starting = null;
             try
             {
-                var started = Process.Start(info);
+                var started = task.GetAwaiter().GetResult();
                 shell = started;
                 job = KillOnCloseJob(started);
                 // A stopped session's last lines are dropped, not mixed into the new one's.
@@ -285,6 +332,7 @@ namespace WinNotch
 
         void StopShell()
         {
+            TakeShell();
             if (job != IntPtr.Zero) { CloseHandle(job); job = IntPtr.Zero; } // ends everything in it
             if (shell == null) return;
             try { if (!shell.HasExited) shell.Kill(); } catch { }
@@ -409,6 +457,7 @@ namespace WinNotch
             if (trimmed == "exit") { StartShell(); HideTerminal(); return; }
             if (trimmed.Length == 0) return;
             if (NeedsConsole(trimmed)) { OpenInConsole(trimmed); return; }
+            TakeShell();
             if (shell == null || shell.HasExited) StartShell();
             if (shell == null) return;
             busy = true;
