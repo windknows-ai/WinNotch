@@ -325,7 +325,7 @@ namespace WinNotch
             void BuildForm()
             {
                 form = new Stage();
-                try { form.Icon = TrayIcon(); } catch { }
+                try { form.Icon = AppIcon(); } catch { }
                 form.Bounds = o.screen;
                 form.Resize += delegate { if (controller != null) controller.Bounds = form.ClientRectangle; };
                 form.Move += delegate { if (controller != null) controller.NotifyParentWindowPositionChanged(); };

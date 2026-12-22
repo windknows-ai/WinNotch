@@ -24,6 +24,10 @@ namespace WinNotch
     {
         QuickTerminal terminal;
 
+        /// Opened (not just warmed up for a script): the notch stays open above it, or it would
+        /// hang on its own below a tiny bump.
+        bool terminalOpen;
+
         bool TerminalUp { get { return terminal != null && !terminal.IsDisposed && terminal.Visible; } }
 
         void ToggleTerminal()
@@ -36,6 +40,8 @@ namespace WinNotch
             // when they're held open.
             float drop = NotchH + (dTarget > 0.5 && KeepDetail ? DetailHeight : 0) + 10;
             var bounds = new Rectangle(screen.X + (screen.Width - w) / 2, screen.Y + (int)Math.Round(drop * s), w, h);
+            terminalOpen = true;
+            Evaluate();
             terminal.ShowTerminal(bounds, s);
             ScriptWindow("terminal", true, bounds);
             // Above the notch, which keeps itself on top of everything else.
@@ -45,7 +51,12 @@ namespace WinNotch
         void NewTerminal()
         {
             terminal = new QuickTerminal();
-            terminal.Hidden += () => ScriptWindow("terminal", false, Rectangle.Empty);
+            terminal.Hidden += () =>
+            {
+                terminalOpen = false;
+                Evaluate();
+                ScriptWindow("terminal", false, Rectangle.Empty);
+            };
         }
 
         void CloseTerminal()

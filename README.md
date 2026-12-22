@@ -144,7 +144,7 @@ Rest the pointer on it for a moment and it drops open into live charts:
 
 ![The timer, running a Pomodoro on its dial](docs/timer.png)
 
-![A popup in the island below an always-open notch](docs/island.png)
+![A song change in the island below an always-open notch](docs/island.png)
 
 ![Live activities: volume, charging, Bluetooth, Caps Lock, microphone, on battery](docs/activities.png)
 
@@ -341,8 +341,7 @@ from GitHub; for songs not found there, the title, artist, album and length are 
 lrclib.net. What comes back is kept in `%APPDATA%\WinNotch\lyrics`. The visualizer
 analyzes the sound in memory as it plays; nothing is recorded or saved. Which apps use the
 camera, microphone or location is read from Windows' own record of it, and only with that
-activity on; Claude Code's and
-Codex's state from the ends of their session logs in your user folder. Neither is kept or sent
+activity on; Claude Code's and Codex's state from the ends of their session logs in your user folder. Neither is kept or sent
 anywhere. With the Claude Code hooks on, Claude Code runs `WinNotch.exe --agent-hook`, which
 passes the event (the tool's name and a few words about it) to the running notch as a window
 message and exits; nothing is written to disk.
@@ -396,10 +395,12 @@ Windows account (DPAPI).
 | `Sensors.cs` | CPU, GPU and disk sensors (NVML, GPU Engine and PhysicalDisk counters), and the ETW frame counter |
 | `Startup.cs` | Launch at login and the global shortcuts |
 | `SettingsWindow.cs` | The settings window |
+| `SettingsControls.cs` | Its dark check boxes, lists, buttons and slider |
+| `WinNotch.ico` | The exe's icon |
 | `Record.cs` | `--record`: saving each frame for videos, and the demo lyrics, dial turn and tours used in them |
 | `Script.cs` | `--script`: plays a timeline with a made-up pointer, keys and readings, and saves what the notch draws, for the promo video |
 | `build.ps1` | Builds `WinNotch.exe` with the system C# compiler |
-| `docs/` | Images for this README (made with `--snapshot`) |
+| `docs/` | Images for this README (made with `--script` and its `still` command) |
 
 ## Command-line options
 

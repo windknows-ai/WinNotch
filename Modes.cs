@@ -324,6 +324,13 @@ namespace WinNotch
             tray = null;
         }
 
+        /// The exe's own icon, for WinNotch's windows (the tray's is made for a dark taskbar).
+        internal static Icon AppIcon()
+        {
+            try { return Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch { return TrayIcon(); }
+        }
+
         /// A small notch shape, white on transparent, drawn at the tray's size.
         static Icon TrayIcon()
         {

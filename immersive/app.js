@@ -1192,6 +1192,7 @@ vec3 flow() {
         if (!has) showLooks(false);
 
         const cw = Math.min(W, H * 2.0), x0 = (W - cw) / 2;
+        titleW = 0;
         let vw, vh;
         // Where the looks that aren't showing wait (faded out), so they don't come from nowhere.
         place(kara, W * 0.08, H * 0.27, W * 0.84, H * 0.42);
@@ -1236,6 +1237,7 @@ vec3 flow() {
             else place(art, x, y, side, side);
             y += side + 30 * u;
             place(meta, x, y, side, metaH); y += metaH + 16 * u;
+            titleW = side;
             place(bar, x, y, side, barH); y += barH + 12 * u;
             place(buttons, x, y, side, btnH); y += btnH + 26 * u;
             vw = side;
@@ -1276,7 +1278,21 @@ vec3 flow() {
         poster.style.fontSize = P.font + 'px';
         pnum.style.fontSize = Math.round(clamp(300 * u, 120, 600)) + 'px';
         measureColumn();
+        fitTitle();
         BG.resize();
+    }
+    /// Under the cover, a title a little too long is set smaller (down to three quarters)
+    /// before it's cut. Measured against where the title is going, not where it's gliding.
+    let titleW = 0;
+    function fitTitle() {
+        const el = $('title');
+        el.style.fontSize = '';
+        if (!titleW) return;
+        const full = el.scrollWidth, box = el.clientWidth;
+        // As wide as its box says nothing (it may be shorter): measured on its own then.
+        let w = full;
+        if (full <= box) { el.style.display = 'inline-block'; w = el.offsetWidth; el.style.display = ''; }
+        if (w > titleW) el.style.fontSize = 'calc(var(--u) * ' + (25 * Math.max(0.75, (titleW - 1) / w)).toFixed(2) + ')';
     }
     addEventListener('resize', layout);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { measureColumn(); });
@@ -1301,6 +1317,7 @@ vec3 flow() {
         const before = S.track;
         S.track = m;
         $('title').textContent = m.title || '';
+        fitTitle();
         $('artist').textContent = (m.artist || '') + (m.album && m.album !== m.title ? ' — ' + m.album : '');
         $('emptyBig').textContent = m.app && !m.has ? m.app : 'Nothing playing';
         if (!before || before.title !== m.title || before.artist !== m.artist) { setCard(m); S.cardAt = wallNow(); }

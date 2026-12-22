@@ -12,12 +12,13 @@ namespace WinNotch
 {
     sealed class SettingsWindow : Form
     {
-        static readonly Color Back = Color.FromArgb(32, 32, 32);
+        static readonly Color Back = DarkUI.Back;
         static readonly Color Side = Color.FromArgb(24, 24, 24);
-        static readonly Color Field = Color.FromArgb(48, 48, 48);
-        static readonly Color Edge = Color.FromArgb(78, 78, 78);
-        static readonly Color Muted = Color.FromArgb(160, 160, 160);
-        static readonly Color Accent = Color.FromArgb(70, 155, 255);
+        static readonly Color Field = DarkUI.Field;
+        static readonly Color Muted = DarkUI.Muted;
+        static readonly Color Accent = DarkUI.Accent;
+        /// Where a row's field starts, and how wide it is.
+        const float FieldX = 128, FieldW = 322;
 
         readonly NotchWindow notch;
         readonly float s;
@@ -29,7 +30,7 @@ namespace WinNotch
 
         ComboBox modeBox, displayBox, visualizerBox;
         CheckBox autostartBox, twoRowsBox;
-        TrackBar opacityBar;
+        DarkSlider opacityBar;
         Label opacityValue;
         readonly TextBox[] shortcutBoxes = new TextBox[NotchWindow.ShortcutCount];
         readonly Label[] shortcutNotes = new Label[NotchWindow.ShortcutCount];
@@ -46,6 +47,7 @@ namespace WinNotch
             s = DeviceDpi / 96f;
             AutoScaleMode = AutoScaleMode.None;
             Text = "WinNotch Settings";
+            Icon = NotchWindow.AppIcon();
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -137,14 +139,14 @@ namespace WinNotch
         {
             int y = Heading(page, "General", S(22));
 
-            modeBox = Combo(page, "Default", ref y);
+            modeBox = Combo(page, "Mode", ref y);
             modeBox.Items.AddRange(new object[]
             {
-                "Default — opens when you point at it",
+                "Default (opens when pointed at)",
                 "Always open",
                 "Always open with charts",
                 "Always open with music",
-                "Auto — notch on the desktop, bump over windows",
+                "Auto (open on the desktop)",
             });
             modeBox.SelectedIndexChanged += delegate
             {
@@ -153,9 +155,9 @@ namespace WinNotch
                 notch.ChooseMode(modes[modeBox.SelectedIndex]);
             };
 
-            modeStatus = Label(page, "", S(120), y - S(10));
-            modeStatus.ForeColor = Accent;
-            y += S(18);
+            modeStatus = Label(page, "", S(FieldX - 3), y - S(8));
+            modeStatus.ForeColor = Muted;
+            y += S(22);
 
             displayBox = Combo(page, "Display", ref y);
             displayBox.SelectedIndexChanged += delegate
@@ -169,25 +171,25 @@ namespace WinNotch
             ShortcutRow(page, "Terminal key", 2, ref y);
             y += S(4);
 
-            autostartBox = Check(page, "Launch WinNotch when you sign in", S(120), y);
+            autostartBox = Check(page, "Launch WinNotch when you sign in", S(FieldX), y);
             autostartBox.CheckedChanged += delegate
             {
                 if (!loading) notch.SetAutostart(autostartBox.Checked);
             };
-            y += S(44);
+            y += S(28);
 
-            twoRowsBox = Check(page, "Drag items into a second row", S(120), y);
+            twoRowsBox = Check(page, "Drag items into a second row", S(FieldX), y);
             twoRowsBox.CheckedChanged += delegate { if (!loading) notch.SetTwoRows(twoRowsBox.Checked); };
-            y += S(34);
+            y += S(36);
 
             Label(page, "Opacity", S(24), y + S(4));
-            opacityBar = new TrackBar
+            opacityBar = new DarkSlider(s)
             {
-                Bounds = new Rectangle(S(112), y, S(260), S(30)),
-                Minimum = 30, Maximum = 100, TickFrequency = 10, SmallChange = 5, LargeChange = 10,
-                BackColor = Back, AutoSize = false,
+                Bounds = new Rectangle(S(FieldX - 8), y, S(268), S(28)),
+                Minimum = 30, Maximum = 100, SmallChange = 5, LargeChange = 10,
+                AccessibleName = "Opacity",
             };
-            opacityValue = Label(page, "", S(380), y + S(4));
+            opacityValue = Label(page, "", S(394), y + S(4));
             opacityBar.ValueChanged += delegate
             {
                 opacityValue.Text = opacityBar.Value + "%";
@@ -205,7 +207,7 @@ namespace WinNotch
             Label(page, label, S(24), y + S(4));
             var box = new TextBox
             {
-                Bounds = new Rectangle(S(120), y, S(200), S(28)),
+                Bounds = new Rectangle(S(FieldX), y, S(196), S(28)),
                 ReadOnly = true,
                 BackColor = Field,
                 ForeColor = Color.White,
@@ -233,7 +235,7 @@ namespace WinNotch
             box.KeyDown += (sender, e) => OnShortcutKey(which, e);
             page.Controls.Add(box);
             shortcutBoxes[which] = box;
-            var reset = FlatButton(page, "Reset", new Rectangle(S(330), y, S(80), S(28)));
+            var reset = FlatButton(page, "Reset", new Rectangle(S(FieldX + 206), y - S(1), S(80), S(28)));
             reset.Click += delegate
             {
                 recording = false;
@@ -241,7 +243,7 @@ namespace WinNotch
                 ShowShortcuts();
             };
             y += S(32);
-            shortcutNotes[which] = Label(page, "", S(120), y);
+            shortcutNotes[which] = Label(page, "", S(FieldX - 3), y);
             shortcutNotes[which].ForeColor = Muted;
             y += S(54); // room for the note to wrap onto a second line
         }
@@ -380,7 +382,7 @@ namespace WinNotch
             {
                 if (!loading) notch.SetVisualizer((VisualizerStyle)visualizerBox.SelectedIndex);
             };
-            var visNote = Label(page, "Shown in the music view and on the Now Playing card. Click it in the music view to try the next style.", S(120), y - S(12));
+            var visNote = Label(page, "Shown in the music view and on the Now Playing card. Click it in the music view to try the next style.", S(FieldX - 3), y - S(8));
             visNote.ForeColor = Muted;
             y += visNote.Height + S(16);
 
@@ -396,7 +398,7 @@ namespace WinNotch
                 + "Found lyrics are kept in %APPDATA%\\WinNotch\\lyrics, so a song is only looked up once.", S(44), y);
             lyricsNote.ForeColor = Muted;
             y += lyricsNote.Height + S(12);
-            lyricsHeaderBox = Check(page, "Show the current line in place of the title in the notch", S(44), y);
+            lyricsHeaderBox = Check(page, "Show the current line instead of the title", S(44), y);
             lyricsHeaderBox.CheckedChanged += delegate { if (!loading) notch.SetLyricsInHeader(lyricsHeaderBox.Checked); };
         }
 
@@ -404,7 +406,7 @@ namespace WinNotch
 
         ComboBox phoneServiceBox;
         TextBox phoneServerBox, phoneTargetBox, phoneTokenBox, phoneSkipBox;
-        Label phoneServerLabel, phoneTargetLabel, phoneTokenLabel, phoneServiceNote, phoneStatus;
+        Label phoneServerLabel, phoneTargetLabel, phoneTokenLabel, phoneSkipLabel, phoneServiceNote, phoneStatus;
         CheckBox phoneAwayBox, phoneDetailsBox;
         Button phoneTestButton;
 
@@ -442,17 +444,17 @@ namespace WinNotch
             phoneTokenBox = TextField(page, y, "phoneToken", true);
             y += S(42);
 
-            phoneAwayBox = Check(page, "Only while I'm away: locked, or no input for 5 minutes", S(24), y);
+            phoneAwayBox = Check(page, "Only while I'm away (locked, or idle for 5 min)", S(24), y);
             phoneAwayBox.CheckedChanged += delegate { if (!loading) { Settings.Set("phoneOnlyAway", phoneAwayBox.Checked ? "1" : "0"); PhoneRelay.Reload(); } };
             y += S(28);
-            phoneDetailsBox = Check(page, "Include the message text, not just the app and the title", S(24), y);
+            phoneDetailsBox = Check(page, "Include the text, not just the app and title", S(24), y);
             phoneDetailsBox.CheckedChanged += delegate { if (!loading) { Settings.Set("phoneDetails", phoneDetailsBox.Checked ? "1" : "0"); PhoneRelay.Reload(); } };
             y += S(38);
 
-            Label(page, "Skip apps", S(24), y + S(3));
+            phoneSkipLabel = Label(page, "Skip apps", S(24), y + S(3));
             phoneSkipBox = TextField(page, y, "phoneSkip", false);
             y += S(30);
-            var skipNote = Label(page, "Separated by commas, e.g. Outlook, Teams", S(120), y);
+            var skipNote = Label(page, "Separated by commas, e.g. Outlook, Teams", S(FieldX - 3), y);
             skipNote.ForeColor = Muted;
             y += skipNote.Height + S(16);
 
@@ -492,7 +494,7 @@ namespace WinNotch
         {
             var box = new TextBox
             {
-                Bounds = new Rectangle(S(120), y, S(330), S(26)),
+                Bounds = new Rectangle(S(FieldX), y, S(FieldW), S(26)),
                 BorderStyle = BorderStyle.FixedSingle,
                 BackColor = Field,
                 ForeColor = Color.White,
@@ -528,7 +530,9 @@ namespace WinNotch
             phoneServerLabel.Text = service == PhoneService.Webhook ? "URL" : "Server";
             phoneTargetLabel.Text = service == PhoneService.Bark ? "Device key" : "Topic";
             phoneTargetLabel.Visible = phoneTargetBox.Visible = service != PhoneService.Webhook;
-            phoneTokenLabel.Visible = phoneTokenBox.Visible = service == PhoneService.Ntfy;
+            // Off: every row there, greyed, so the page has no hole in it.
+            phoneTokenLabel.Visible = phoneTokenBox.Visible = service == PhoneService.Ntfy || !on;
+            foreach (var label in new[] { phoneServerLabel, phoneTargetLabel, phoneTokenLabel, phoneSkipLabel }) label.ForeColor = on ? Color.White : DarkUI.Off;
             foreach (Control c in new Control[] { phoneServerBox, phoneTargetBox, phoneTokenBox, phoneSkipBox, phoneAwayBox, phoneDetailsBox, phoneTestButton })
                 c.Enabled = on;
             string[] notes =
@@ -573,8 +577,8 @@ namespace WinNotch
             var kinds = new List<LiveKind> { LiveKind.Volume, LiveKind.Brightness, LiveKind.Media, LiveKind.Charging, LiveKind.Bluetooth, LiveKind.CapsLock, LiveKind.Microphone,
                 LiveKind.Privacy, LiveKind.Screenshot };
             var labels = new List<string> { "Volume (point at it to adjust; click it for the mixer)", "Brightness (the laptop's own screen)", "Song changes", "Charger plugged in or out",
-                "Bluetooth devices connecting, and their battery running low", "Caps Lock", "Microphone muted or unmuted",
-                "Camera, microphone or location in use (a dot while it is)", "Screenshots (drag them out, or keep them on the shelf)" };
+                "Bluetooth devices connecting or running low", "Caps Lock", "Microphone muted or unmuted",
+                "Camera, microphone or location in use", "Screenshots (drag out, or keep on the shelf)" };
             // Only where Claude Code or Codex is installed.
             if (NotchWindow.AgentsInstalled)
             {
@@ -618,7 +622,6 @@ namespace WinNotch
             y += S(14);
 
             gpuBackgroundBox = Check(page, "Watch the GPU in the background", S(24), y);
-            gpuBackgroundBox.Font = new Font("Segoe UI Semibold", 9.75f);
             gpuBackgroundBox.CheckedChanged += delegate { if (!loading) notch.SetGpuBackground(gpuBackgroundBox.Checked); };
             y += S(28);
             var gpuNote = Label(page, "Records the GPU chart while the notch is closed. This can keep a laptop's GPU awake.", S(44), y);
@@ -629,7 +632,8 @@ namespace WinNotch
 
         internal void UpdateModeStatus()
         {
-            modeStatus.Text = notch.AlwaysOpen ? "Clicks pass through the notch; hold Ctrl to use it." : "";
+            modeStatus.Text = notch.AlwaysOpen ? "Clicks pass through it; hold Ctrl to use it."
+                : "Push the pointer to the top of the screen.";
         }
 
         void Reload()
@@ -711,14 +715,7 @@ namespace WinNotch
         ComboBox Combo(Panel page, string label, ref int y)
         {
             Label(page, label, S(24), y + S(4));
-            var box = new ComboBox
-            {
-                Bounds = new Rectangle(S(120), y, S(330), S(28)),
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Field,
-                ForeColor = Color.White,
-            };
+            var box = new DarkCombo(s) { Bounds = new Rectangle(S(FieldX), y, S(FieldW), S(28)), AccessibleName = label };
             page.Controls.Add(box);
             y += S(44);
             return box;
@@ -726,27 +723,21 @@ namespace WinNotch
 
         CheckBox Check(Panel page, string text, int x, int y)
         {
-            var box = new CheckBox { Text = text, AutoSize = true, Location = new Point(x, y), FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Cursor = Cursors.Hand };
-            box.FlatAppearance.BorderColor = Edge;
-            box.FlatAppearance.CheckedBackColor = Accent;
+            var box = new DarkCheck(s) { Text = text, AutoSize = true, Location = new Point(x, y), ForeColor = Color.White, Cursor = Cursors.Hand };
             page.Controls.Add(box);
             return box;
         }
 
         RadioButton Radio(Panel page, string text, int x, int y)
         {
-            var radio = new RadioButton { Text = text, AutoSize = true, Location = new Point(x, y), FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Cursor = Cursors.Hand };
-            radio.FlatAppearance.BorderColor = Edge;
-            radio.FlatAppearance.CheckedBackColor = Accent;
+            var radio = new DarkRadio(s) { Text = text, AutoSize = true, Location = new Point(x, y), ForeColor = Color.White, Cursor = Cursors.Hand };
             page.Controls.Add(radio);
             return radio;
         }
 
         Button FlatButton(Panel page, string text, Rectangle bounds)
         {
-            var button = new Button { Text = text, Bounds = bounds, FlatStyle = FlatStyle.Flat, BackColor = Field, ForeColor = Color.White, Cursor = Cursors.Hand };
-            button.FlatAppearance.BorderColor = Edge;
-            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(60, 60, 60);
+            var button = new DarkButton(s) { Text = text, Bounds = bounds, ForeColor = Color.White, Cursor = Cursors.Hand };
             page.Controls.Add(button);
             return button;
         }

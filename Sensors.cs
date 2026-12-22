@@ -81,14 +81,17 @@ namespace WinNotch
                 var needed = (Item)Needed;
                 try
                 {
-                    if ((needed & CpuItems) != 0) SampleCpu(needed);
-                    if ((needed & GpuItems) != 0 && (Open || GpuAlways)) SampleGpu(needed);
-                    if ((needed & Item.Disk) != 0) SampleDisk();
+                    if (Program.Script != null) MakeUp();
+                    else
+                    {
+                        if ((needed & CpuItems) != 0) SampleCpu(needed);
+                        if ((needed & GpuItems) != 0 && (Open || GpuAlways)) SampleGpu(needed);
+                        if ((needed & Item.Disk) != 0) SampleDisk();
+                    }
                     if (TopNeeded) Tops = processes.Sample(GpuEngines.PerProcess);
                     else Tops = null;
                 }
                 catch (Exception e) { Program.Log("sensors: " + e.Message); }
-                if (Program.Script != null) MakeUp();
                 wake.WaitOne(1000);
             }
         }
@@ -102,6 +105,7 @@ namespace WinNotch
             CpuTemp = near(58, 2); CpuClockMHz = near(4600, 120); CpuPowerW = near(42, 4);
             GpuUsage = near(0.34f, 0.06f); GpuTemp = near(52, 1.5f); GpuClockMHz = near(2100, 60); GpuPowerW = near(96, 8); GpuFan = near(0.32f, 0.02f);
             GpuMemUsed = near(3.4e9f, 0.1e9f); GpuMemTotal = 8e9f;
+            DiskActive = near(0.06f, 0.04f); DiskRead = near(6e6f, 4e6f); DiskWrite = near(3e6f, 2e6f);
         }
 
         // MARK: CPU

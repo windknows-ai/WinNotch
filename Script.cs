@@ -35,6 +35,7 @@
 //   expand | visualizer | immersive | look
 //   warm stage | warm terminal  made ready (and filmed) before they're opened, so their first
 //                               frames are in the films
+//   still FILE.png              just the notch as it is now, on a transparent background
 //   end                         stops, saves, quits
 //   @...                        for the compositor: written to events.txt when its time comes
 
@@ -282,6 +283,7 @@ namespace WinNotch
                     if (a[0] == "stage") { if (WebViewParts.Prepare()) WarmImmersiveView(); }
                     else if (a[0] == "terminal") WarmTerminal();
                     break;
+                case "still": SaveSnapshot(ScriptPath(step.Rest)); break; // just the notch, for the README
                 case "end": EndScript(); break;
                 default:
                     if (step.Command.StartsWith("@")) ScriptEvent(step.Command + (step.Rest.Length > 0 ? " " + step.Rest : ""));

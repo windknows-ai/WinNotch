@@ -42,9 +42,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyProduct("WinNotch")]
 [assembly: System.Reflection.AssemblyDescription("A notch for Windows")]
 [assembly: System.Reflection.AssemblyCopyright("MIT License")]
-[assembly: System.Reflection.AssemblyVersion("1.0.6.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.6.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.6")]
+[assembly: System.Reflection.AssemblyVersion("1.0.7.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.7.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.7")]
 
 namespace WinNotch
 {
@@ -432,7 +432,10 @@ namespace WinNotch
                 || ((activityMix >= 1 || islandMix >= 1) && Math.Abs(p - target) < 0.001 && Math.Abs(notchW - notchWTarget) < 0.1f);
             if (Program.SnapshotPath != null && settledForSnapshot
                 && Now > (Program.ForceDetail ? 9 : Program.ForceMusic || Program.ForceTimer ? 5 : Program.ActivityTest != null ? 4.5 : 3.5))
+            {
                 SaveSnapshot(Program.SnapshotPath);
+                Application.Exit();
+            }
             if (p > 0.5 && !animating) Render();
         }
 
@@ -885,7 +888,7 @@ namespace WinNotch
 
         bool WantNotch()
         {
-            if (AlwaysOpen || musicPinned || shelfPinned || timerPinned || mixerPinned || agentsPinned || fileDragOver || ActivityVisible) return true;
+            if (AlwaysOpen || musicPinned || shelfPinned || timerPinned || mixerPinned || agentsPinned || terminalOpen || fileDragOver || ActivityVisible) return true;
             if (mode == NotchMode.AlwaysBump) return hovering;
             return !covered || hovering;
         }
@@ -1410,6 +1413,8 @@ namespace WinNotch
                     long total = (kernel - lastKernel) + (user - lastUser);
                     long busy = total - (idle - lastIdle);
                     if (total > 0) cpu = Clamp01(busy / (double)total);
+                    // Playing a script: this computer's is mostly the recording.
+                    if (Program.Script != null) cpu = 0.24 + 0.09 * Math.Sin(Environment.TickCount / 3100.0) + 0.05 * Math.Sin(Environment.TickCount / 1300.0);
                 }
                 lastIdle = idle;
                 lastKernel = kernel;
@@ -2907,7 +2912,6 @@ namespace WinNotch
             using (var image = surface.Clone(area, PixelFormat.Format32bppArgb))
                 image.Save(path, ImageFormat.Png);
             Program.Log("snapshot: " + path + " " + area.Size);
-            Application.Exit();
         }
 
         // MARK: For the settings window
